@@ -1,0 +1,20 @@
+# dependencies
+node_modules/
+
+# build output
+client/dist/
+client/dist-cvm/
+server/dist/
+*.tsbuildinfo
+
+# environment and secrets
+.env
+.env.local
+.env.*.local
+
+# local data (never commit)
+app.db
+blobs/
+
+# OS / editor
+.DS_Store
