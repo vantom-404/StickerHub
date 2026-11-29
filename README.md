@@ -1,3 +1,22 @@
+<div align="center">
+
+# 🎨 StickerHub
+
+### Create · Organize · Share WhatsApp Sticker Packs
+
+**A bilingual-friendly sticker platform with a browser-based maker and export workflow.**
+
+[![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)](https://react.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Cloudflare](https://img.shields.io/badge/Cloudflare-Pages%20%7C%20Workers-F38020?logo=cloudflare&logoColor=white)](https://www.cloudflare.com/)
+[![Supabase](https://img.shields.io/badge/Backend-Supabase-3FCF8E?logo=supabase&logoColor=white)](https://supabase.com/)
+
+[Repository](https://github.com/vantom-404/StickerHub) · [Issues](https://github.com/vantom-404/StickerHub/issues)
+
+</div>
+
+---
+
 # StickerHub
 
 > StickerHub – Free WhatsApp stickers platform: create, upload and share sticker packs with AI Sticker Maker, animated & audio stickers, and WhatsApp-ready ZIP export. Deploy free on Cloudflare Pages + Supabase + R2.
