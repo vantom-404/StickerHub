@@ -1,0 +1,21 @@
+# StickerHub API Worker — Cloudflare Workers (free tier)
+# Deploy: wrangler deploy
+# Secrets: wrangler secret put SUPABASE_SERVICE_ROLE_KEY / R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY
+name = "stickerhub-api"
+main = "worker.ts"
+compatibility_date = "2024-11-01"
+
+# R2 bucket binding (private bucket; delivery goes through this Worker
+# or presigned URLs only — credentials never reach the frontend)
+[[r2_buckets]]
+binding = "STICKERS_BUCKET"
+bucket_name = "stickerhub"
+
+[vars]
+SUPABASE_URL = "https://YOUR_PROJECT.supabase.co"
+R2_BUCKET = "stickerhub"
+
+# Cloudflare Pages (frontend) — configure in the Pages dashboard instead:
+#   Build command: bun run build   (or: npm run build)
+#   Build output directory: dist
+#   Environment: VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY, VITE_API_BASE

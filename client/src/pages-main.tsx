@@ -1,0 +1,333 @@
+// Home, Explore, and Categories pages.
+
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Download, Heart, Search, Sparkles, TrendingUp, Users, Wand2 } from "lucide-react";
+import { api } from "./api";
+import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
+import type { Actions } from "../../server/src/actions";
+import { useApp, type Sticker } from "./lib";
+import { CategoryIcon, EmptyState, PackCard, SkeletonGrid, StickerLightbox, StickerTile } from "./components";
+
+const FIELDS = actionFields<typeof Actions>();
+
+function SectionTitle({ title, action }: { title: React.ReactNode; action?: React.ReactNode }) {
+  return (
+    <div className="mb-3 mt-8 flex items-center justify-between">
+      <h2 className="text-xl font-black">{title}</h2>
+      {action}
+    </div>
+  );
+}
+
+export function HomePage() {
+  const { t, go, categories, lang } = useApp();
+  const [query, setQuery] = useState("");
+  const [lightbox, setLightbox] = useState<Sticker | null>(null);
+  const home = useQuery({ queryKey: ["home"], queryFn: () => api.getHome({}) });
+  const data = home.data;
+
+  const floatStickers = (data?.recentStickers ?? []).filter((s) => s.url).slice(0, 3);
+
+  return (
+    <div className="fade-up">
+      {/* Hero */}
+      <section className="relative overflow-hidden rounded-[2rem] px-5 py-8 md:px-10 md:py-12" style={{ background: "linear-gradient(135deg, rgba(124,92,252,0.28), rgba(21,28,47,0.6) 55%, rgba(37,211,102,0.16))" }}>
+        <div className="relative z-10 max-w-xl">
+          <span className="glass-soft inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold text-[#25D366]">
+            <Sparkles size={13} /> StickerHub
+          </span>
+          <h1 className="mt-4 text-3xl font-black leading-snug md:text-5xl md:leading-tight">{t.heroTitle}</h1>
+          <p className="mt-3 text-sm leading-relaxed text-[#CBD5E1] md:text-base">{t.heroSubtitle}</p>
+          <form
+            className="glass mt-5 flex items-center gap-2 rounded-full p-1.5"
+            onSubmit={(e) => {
+              e.preventDefault();
+              go({ name: "explore", query });
+            }}
+          >
+            <Search size={18} className="ms-2 shrink-0 text-[var(--dim)]" />
+            <input
+              {...FIELDS.listPacks.query}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t.heroSearchPlaceholder}
+              aria-label={t.heroSearchPlaceholder}
+              className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-[var(--dim)]"
+            />
+            <button type="submit" className="btn-primary shrink-0 rounded-full px-4 py-2 text-sm">
+              {t.explore}
+            </button>
+          </form>
+          <div className="mt-5 flex flex-wrap gap-2">
+            <button type="button" className="btn-accent flex items-center gap-2 rounded-full px-5 py-2.5 text-sm" onClick={() => go({ name: "maker" })}>
+              <Wand2 size={16} /> {t.heroCtaMaker}
+            </button>
+            <button type="button" className="glass-soft rounded-full px-5 py-2.5 text-sm font-bold" onClick={() => go({ name: "explore" })}>
+              {t.heroCtaExplore}
+            </button>
+          </div>
+          {data && (
+            <div className="mt-6 flex flex-wrap gap-4 text-center">
+              {[
+                { n: data.totals.packs, label: t.statPacks, icon: <Sparkles size={15} /> },
+                { n: data.totals.stickers, label: t.statStickers, icon: <Smile2 /> },
+                { n: data.totals.downloads, label: t.statDownloads, icon: <Download size={15} /> },
+                { n: data.totals.users, label: t.statUsers, icon: <Users size={15} /> },
+              ].map((s, i) => (
+                <div key={i} className="glass-soft rounded-2xl px-4 py-2.5">
+                  <div className="flex items-center justify-center gap-1 text-lg font-black text-[#25D366]">{s.icon}{s.n}</div>
+                  <div className="text-[11px] font-bold text-[var(--dim)]">{s.label}</div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        {floatStickers.length > 0 && (
+          <div className="pointer-events-none absolute end-4 top-6 hidden gap-3 md:flex" aria-hidden>
+            {floatStickers.map((s, i) => (
+              <img
+                key={s.id}
+                src={s.url ?? ""}
+                alt=""
+                className="floaty h-28 w-28 rounded-3xl border border-white/20 bg-[#0B1020]/60 object-contain p-2 shadow-2xl"
+                style={{ ["--rot" as string]: `${(i - 1) * 7}deg`, animationDelay: `${i * 0.7}s` }}
+              />
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Categories */}
+      <SectionTitle title={t.categoriesTitle} action={
+        <button type="button" className="text-sm font-bold text-[#25D366]" onClick={() => go({ name: "categories" })}>{t.seeAll}</button>
+      } />
+      <div className="flex gap-2.5 overflow-x-auto pb-2 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {categories.map((c) => (
+          <button
+            key={c.id}
+            type="button"
+            className="glass-soft card-hover flex shrink-0 items-center gap-2 rounded-full px-4 py-2.5 text-sm font-bold"
+            onClick={() => go({ name: "explore", categoryId: c.id })}
+          >
+            <span className="text-[#25D366]"><CategoryIcon icon={c.icon} size={17} /></span>
+            {lang === "ar" ? c.nameAr : c.nameEn}
+          </button>
+        ))}
+      </div>
+
+      {home.isPending && <div className="mt-8"><SkeletonGrid count={8} /></div>}
+      {home.isError && <div className="mt-8"><EmptyState text={t.errorGeneric} /></div>}
+      {data && (
+        <>
+          {data.featured.length > 0 && (
+            <>
+              <SectionTitle title={t.featuredTitle} />
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+                {data.featured.map((p) => <PackCard key={p.id} pack={p} />)}
+              </div>
+            </>
+          )}
+          <SectionTitle title={t.latestTitle} action={
+            <button type="button" className="text-sm font-bold text-[#25D366]" onClick={() => go({ name: "explore" })}>{t.seeAll}</button>
+          } />
+          {data.latest.length === 0 ? (
+            <EmptyState
+              text={t.emptyPacks}
+              action={
+                <button type="button" className="btn-primary rounded-full px-5 py-2.5 text-sm" onClick={() => go({ name: "maker" })}>
+                  {t.heroCtaMaker}
+                </button>
+              }
+            />
+          ) : (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+              {data.latest.map((p) => <PackCard key={p.id} pack={p} />)}
+            </div>
+          )}
+          {data.recentStickers.length > 0 && (
+            <>
+              <SectionTitle title={t.recentStickersTitle} />
+              <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4 lg:grid-cols-6">
+                {data.recentStickers.map((s) => <StickerTile key={s.id} sticker={s} onOpen={setLightbox} />)}
+              </div>
+            </>
+          )}
+          {data.topDownloaded.length > 0 && (
+            <>
+              <SectionTitle title={<span className="flex items-center gap-2"><TrendingUp size={19} className="text-[#25D366]" />{t.topDownloadedTitle}</span>} />
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+                {data.topDownloaded.map((p) => <PackCard key={p.id} pack={p} />)}
+              </div>
+            </>
+          )}
+          {data.topLiked.length > 0 && (
+            <>
+              <SectionTitle title={<span className="flex items-center gap-2"><Heart size={19} className="text-[#7C5CFC]" />{t.topLikedTitle}</span>} />
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+                {data.topLiked.map((p) => <PackCard key={p.id} pack={p} />)}
+              </div>
+            </>
+          )}
+        </>
+      )}
+      {lightbox && <StickerLightbox sticker={lightbox} onClose={() => setLightbox(null)} />}
+    </div>
+  );
+}
+
+function Smile2() {
+  return <Sparkles size={15} />;
+}
+
+type ExploreType = "all" | "static" | "animated" | "audio";
+type ExploreSort = "newest" | "popular" | "liked";
+
+export function ExplorePage({ initialCategoryId, initialQuery }: { initialCategoryId?: number | null; initialQuery?: string }) {
+  const { t, categories, lang } = useApp();
+  const [view, setView] = useState<"packs" | "stickers">("packs");
+  const [query, setQuery] = useState(initialQuery ?? "");
+  const [type, setType] = useState<ExploreType>("all");
+  const [sort, setSort] = useState<ExploreSort>("newest");
+  const [categoryId, setCategoryId] = useState<number | null>(initialCategoryId ?? null);
+  const [lightbox, setLightbox] = useState<Sticker | null>(null);
+
+  const packsQ = useQuery({
+    queryKey: ["packs", query, type, sort, categoryId],
+    queryFn: () => api.listPacks({ query, type, sort, categoryId, scope: "public", limit: 40 }),
+    enabled: view === "packs",
+  });
+  const stickersQ = useQuery({
+    queryKey: ["stickers", query, type, sort],
+    queryFn: () => api.listStickers({ query, type, sort, scope: "public", limit: 48 }),
+    enabled: view === "stickers",
+  });
+
+  const typeBtn = (v: ExploreType, label: string) => (
+    <button
+      key={v}
+      type="button"
+      className={`rounded-full px-4 py-2 text-sm font-bold transition ${type === v ? "btn-primary" : "glass-soft"}`}
+      onClick={() => setType(v)}
+    >
+      {label}
+    </button>
+  );
+
+  return (
+    <div className="fade-up">
+      <h1 className="text-2xl font-black md:text-3xl">{t.exploreTitle}</h1>
+      <p className="mt-1 text-sm text-[var(--dim)]">{t.exploreSubtitle}</p>
+
+      <div className="glass mt-5 flex items-center gap-2 rounded-full p-1.5">
+        <Search size={18} className="ms-2 shrink-0 text-[var(--dim)]" />
+        <input
+          {...FIELDS.listPacks.query}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder={t.searchPlaceholder}
+          aria-label={t.searchPlaceholder}
+          className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-[var(--dim)]"
+        />
+      </div>
+
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <div className="glass-soft flex rounded-full p-1">
+          <button type="button" className={`rounded-full px-4 py-1.5 text-sm font-bold ${view === "packs" ? "btn-primary" : ""}`} onClick={() => setView("packs")}>
+            {t.viewPacks}
+          </button>
+          <button type="button" className={`rounded-full px-4 py-1.5 text-sm font-bold ${view === "stickers" ? "btn-primary" : ""}`} onClick={() => setView("stickers")}>
+            {t.viewStickers}
+          </button>
+        </div>
+        {typeBtn("all", t.filterAll)}
+        {typeBtn("static", t.filterStatic)}
+        {typeBtn("animated", t.filterAnimated)}
+        {typeBtn("audio", t.filterAudio)}
+        <select
+          value={categoryId ?? ""}
+          onChange={(e) => setCategoryId(e.target.value ? Number(e.target.value) : null)}
+          aria-label={t.allCategories}
+          className="glass-soft rounded-full px-3 py-2 text-sm font-bold outline-none"
+        >
+          <option value="">{t.allCategories}</option>
+          {categories.map((c) => (
+            <option key={c.id} value={c.id}>{lang === "ar" ? c.nameAr : c.nameEn}</option>
+          ))}
+        </select>
+        <select
+          value={sort}
+          onChange={(e) => setSort(e.target.value as ExploreSort)}
+          aria-label="sort"
+          className="glass-soft rounded-full px-3 py-2 text-sm font-bold outline-none"
+        >
+          <option value="newest">{t.sortNewest}</option>
+          <option value="popular">{t.sortPopular}</option>
+          <option value="liked">{t.sortLiked}</option>
+        </select>
+      </div>
+
+      <div className="mt-6">
+        {view === "packs" && (
+          <>
+            {packsQ.isPending && <SkeletonGrid count={8} />}
+            {packsQ.data && packsQ.data.packs.length === 0 && <EmptyState text={t.emptyPacks} />}
+            {packsQ.data && packsQ.data.packs.length > 0 && (
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+                {packsQ.data.packs.map((p) => <PackCard key={p.id} pack={p} />)}
+              </div>
+            )}
+          </>
+        )}
+        {view === "stickers" && (
+          <>
+            {stickersQ.isPending && <SkeletonGrid count={12} aspect="aspect-square" />}
+            {stickersQ.data && stickersQ.data.stickers.length === 0 && <EmptyState text={t.emptyStickers} />}
+            {stickersQ.data && stickersQ.data.stickers.length > 0 && (
+              <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4 lg:grid-cols-6">
+                {stickersQ.data.stickers.map((s) => <StickerTile key={s.id} sticker={s} onOpen={setLightbox} />)}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+      {lightbox && <StickerLightbox sticker={lightbox} onClose={() => setLightbox(null)} />}
+    </div>
+  );
+}
+
+export function CategoriesPage() {
+  const { t, go, categories, lang } = useApp();
+  const packsQ = useQuery({ queryKey: ["packs-all-cats"], queryFn: () => api.listPacks({ query: "", type: "all", sort: "newest", categoryId: null, scope: "public", limit: 60 }) });
+  const counts = new Map<number, number>();
+  for (const p of packsQ.data?.packs ?? []) {
+    if (p.categoryId) counts.set(p.categoryId, (counts.get(p.categoryId) ?? 0) + 1);
+  }
+  return (
+    <div className="fade-up">
+      <h1 className="text-2xl font-black md:text-3xl">{t.categoriesPageTitle}</h1>
+      <p className="mt-1 text-sm text-[var(--dim)]">{t.categoriesPageSub}</p>
+      <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        {categories.map((c, i) => (
+          <button
+            key={c.id}
+            type="button"
+            className="glass card-hover rounded-3xl p-5 text-center"
+            onClick={() => go({ name: "explore", categoryId: c.id })}
+          >
+            <span
+              className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl text-white"
+              style={{ background: `linear-gradient(135deg, ${i % 2 ? "#7C5CFC" : "#25D366"}, ${i % 2 ? "#6344e8" : "#159947"})` }}
+            >
+              <CategoryIcon icon={c.icon} size={26} />
+            </span>
+            <span className="mt-3 block text-base font-extrabold">{lang === "ar" ? c.nameAr : c.nameEn}</span>
+            <span className="mt-0.5 block text-xs font-bold text-[var(--dim)]">
+              {counts.get(c.id) ?? 0} {t.packsCount}
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}

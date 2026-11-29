@@ -1,0 +1,386 @@
+// Shared UI: category icons, pack cards, sticker tiles, audio player, skeletons.
+
+import { useEffect, useRef, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+Cat, Download, Flag, Gamepad2, Heart, Laugh, MessageCircle, MoonStar, Music,
+PartyPopper, Pause, Play, Smile, Sparkles, Star, Volume2,
+} from "lucide-react";
+import { api } from "./api";
+import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
+import type { Actions } from "../../server/src/actions";
+import { downloadUrl, useApp, type Pack, type Sticker } from "./lib";
+
+const FIELDS = actionFields<typeof Actions>();
+
+export function CategoryIcon({ icon, size = 20 }: { icon: string; size?: number }) {
+  const props = { size, strokeWidth: 2.2 };
+  switch (icon) {
+    case "heart": return <Heart {...props} />;
+    case "laugh": return <Laugh {...props} />;
+    case "message-circle": return <MessageCircle {...props} />;
+    case "smile": return <Smile {...props} />;
+    case "moon-star": return <MoonStar {...props} />;
+    case "party-popper": return <PartyPopper {...props} />;
+    case "cat": return <Cat {...props} />;
+    case "gamepad-2": return <Gamepad2 {...props} />;
+    case "volume-2": return <Volume2 {...props} />;
+    case "music": return <Music {...props} />;
+    case "star": return <Star {...props} />;
+    default: return <Sparkles {...props} />;
+  }
+}
+
+export function AudioPlayer({ url, durationSec }: { url: string; durationSec: number }) {
+  const { t } = useApp();
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [volume, setVolume] = useState(0.9);
+  const [dur, setDur] = useState(durationSec);
+
+  useEffect(() => {
+    const a = audioRef.current;
+    if (!a) return;
+    a.volume = volume;
+  }, [volume]);
+
+  const fmt = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+  return (
+    <div className="glass-soft flex items-center gap-2 rounded-2xl px-3 py-2" dir="ltr">
+      <audio
+        ref={audioRef}
+        src={url}
+        preload="metadata"
+        onLoadedMetadata={(e) => setDur(e.currentTarget.duration || durationSec)}
+        onTimeUpdate={(e) => setProgress(e.currentTarget.duration ? e.currentTarget.currentTime / e.currentTarget.duration : 0)}
+        onEnded={() => setPlaying(false)}
+      />
+      <button
+        type="button"
+        aria-label={playing ? t.pauseAudio : t.playAudio}
+        className="btn-primary flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
+        onClick={() => {
+          const a = audioRef.current;
+          if (!a) return;
+          if (playing) { a.pause(); setPlaying(false); }
+          else { void a.play(); setPlaying(true); }
+        }}
+      >
+        {playing ? <Pause size={16} /> : <Play size={16} />}
+      </button>
+      <div className="min-w-0 flex-1">
+        <div className="h-1.5 overflow-hidden rounded-full bg-white/15">
+          <div className="h-full rounded-full bg-[#25D366] transition-[width]" style={{ width: `${Math.round(progress * 100)}%` }} />
+        </div>
+        <div className="mt-1 flex justify-between text-[11px] text-[var(--dim)]">
+          <span>{fmt(dur * progress)}</span>
+          <span>{fmt(dur)}</span>
+        </div>
+      </div>
+      <Volume2 size={15} className="shrink-0 text-[var(--dim)]" />
+      <input
+        type="range"
+        min={0}
+        max={1}
+        step={0.05}
+        value={volume}
+        aria-label={t.volume}
+        className="w-16 shrink-0"
+        onChange={(e) => setVolume(Number(e.target.value))}
+      />
+    </div>
+  );
+}
+
+export function PackCard({ pack }: { pack: Pack }) {
+  const { go, t, lang, toast } = useApp();
+  const queryClient = useQueryClient();
+  const favMut = useMutation({
+    mutationFn: async () => api.toggleFavorite({ packId: pack.id, stickerId: null }),
+    onSuccess: () => queryClient.invalidateQueries(),
+    onError: (e) => toast((e as Error).message, "err"),
+  });
+  const cover = pack.coverUrl ?? pack.previewUrls[0];
+  return (
+    <div className="glass card-hover group relative overflow-hidden rounded-3xl text-start">
+      <button type="button" className="block w-full text-start" onClick={() => go({ name: "pack", packId: pack.id })} aria-label={pack.name}>
+        <div className="checker relative aspect-[4/3] w-full overflow-hidden">
+          {cover ? (
+            <img src={cover} alt={pack.name} loading="lazy" className="h-full w-full object-contain p-3 transition-transform duration-300 group-hover:scale-105" />
+          ) : (
+            <div className="flex h-full items-center justify-center text-5xl">🖼️</div>
+          )}
+          <div className="absolute end-2 top-2 flex flex-col gap-1">
+            {pack.isFeatured && (
+              <span className="flex items-center gap-1 rounded-full bg-[#7C5CFC] px-2 py-0.5 text-[11px] font-bold text-white">
+                <Star size={11} /> {t.featuredBadge}
+              </span>
+            )}
+            {pack.hasAnimated && (
+              <span className="rounded-full bg-black/55 px-2 py-0.5 text-[11px] font-bold text-[#25D366]">{t.animatedBadge}</span>
+            )}
+            {pack.hasAudio && (
+              <span className="flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[11px] font-bold text-white">
+                <Volume2 size={11} /> {t.audioBadge}
+              </span>
+            )}
+          </div>
+          {pack.previewUrls.length > 1 && (
+            <div className="absolute bottom-2 start-2 flex gap-1">
+              {pack.previewUrls.slice(1, 4).map((u, i) => (
+                <img key={i} src={u} alt="" loading="lazy" className="h-9 w-9 rounded-lg border border-white/25 bg-[#0B1020]/70 object-contain p-0.5" />
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="p-3.5">
+          <div className="flex items-start justify-between gap-2">
+            <h3 className="line-clamp-1 text-base font-extrabold">{pack.name}</h3>
+          </div>
+          <p className="mt-0.5 line-clamp-1 text-xs text-[var(--dim)]">
+            {t.by} {pack.ownerName} · {pack.stickerCount} {t.stickersCount}
+          </p>
+          <div className="mt-2.5 flex items-center gap-3 text-xs font-bold text-[var(--dim)]">
+            <span className="flex items-center gap-1"><Download size={13} /> {pack.downloadCount}</span>
+            <span className="flex items-center gap-1"><Heart size={13} /> {pack.likeCount}</span>
+            {(pack.categoryNameAr || pack.categoryNameEn) && (
+              <span className="rounded-full bg-white/8 px-2 py-0.5">{lang === "ar" ? pack.categoryNameAr : pack.categoryNameEn}</span>
+            )}
+          </div>
+        </div>
+      </button>
+      <button
+        type="button"
+        aria-label={t.favorite}
+        className={`absolute start-2 top-2 flex h-9 w-9 items-center justify-center rounded-full backdrop-blur transition ${
+          pack.isFavorite ? "bg-[#25D366] text-[#04150a]" : "bg-black/50 text-white hover:bg-black/70"
+        }`}
+        onClick={() => favMut.mutate()}
+      >
+        <Heart size={16} fill={pack.isFavorite ? "currentColor" : "none"} />
+      </button>
+    </div>
+  );
+}
+
+export function StickerTile({
+  sticker,
+  onOpen,
+}: {
+  sticker: Sticker;
+  onOpen?: (s: Sticker) => void;
+}) {
+  const { t } = useApp();
+  const queryClient = useQueryClient();
+  const likeMut = useMutation({
+    mutationFn: async () => api.toggleLike({ packId: null, stickerId: sticker.id }),
+    onSuccess: () => queryClient.invalidateQueries(),
+  });
+  const favMut = useMutation({
+    mutationFn: async () => api.toggleFavorite({ packId: null, stickerId: sticker.id }),
+    onSuccess: () => queryClient.invalidateQueries(),
+  });
+  return (
+    <div className="glass-soft group overflow-hidden rounded-2xl">
+      <button
+        type="button"
+        className="checker relative block aspect-square w-full"
+        onClick={() => onOpen?.(sticker)}
+        aria-label={sticker.name || "sticker"}
+      >
+        {sticker.url ? (
+          <img src={sticker.url} alt={sticker.name} loading="lazy" className="h-full w-full object-contain p-2" />
+        ) : (
+          <span className="flex h-full items-center justify-center text-4xl">🖼️</span>
+        )}
+        {sticker.kind === "animated" && (
+          <span className="absolute end-1.5 top-1.5 rounded-full bg-black/55 px-1.5 py-0.5 text-[10px] font-bold text-[#25D366]">GIF</span>
+        )}
+        {sticker.audio && (
+          <span className="absolute start-1.5 top-1.5 flex items-center gap-0.5 rounded-full bg-[#7C5CFC] px-1.5 py-0.5 text-[10px] font-bold text-white">
+            <Volume2 size={10} />
+          </span>
+        )}
+        {sticker.emoji && <span className="absolute bottom-1.5 end-1.5 text-lg">{sticker.emoji}</span>}
+      </button>
+      <div className="flex items-center justify-between px-2 py-1.5">
+        <span className="line-clamp-1 text-xs font-bold">{sticker.name}</span>
+        <span className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            aria-label="like"
+            className={`flex h-8 w-8 items-center justify-center rounded-full ${sticker.liked ? "text-[#25D366]" : "text-[var(--dim)]"}`}
+            onClick={() => likeMut.mutate()}
+          >
+            <Heart size={15} fill={sticker.liked ? "currentColor" : "none"} />
+          </button>
+          <button
+            type="button"
+            aria-label={t.favorite}
+            className={`flex h-8 w-8 items-center justify-center rounded-full ${sticker.isFavorite ? "text-[#FFC531]" : "text-[var(--dim)]"}`}
+            onClick={() => favMut.mutate()}
+          >
+            <Star size={15} fill={sticker.isFavorite ? "currentColor" : "none"} />
+          </button>
+        </span>
+      </div>
+      <span className="sr-only">{t.downloads}: {sticker.downloadCount}</span>
+    </div>
+  );
+}
+
+export function SkeletonGrid({ count = 6, aspect = "aspect-[4/3]" }: { count?: number; aspect?: string }) {
+  return (
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+      {Array.from({ length: count }).map((_, i) => (
+        <div key={i} className={`skeleton ${aspect} w-full`} />
+      ))}
+    </div>
+  );
+}
+
+export function EmptyState({ text, action }: { text: string; action?: React.ReactNode }) {
+  return (
+    <div className="glass-soft fade-up flex flex-col items-center gap-3 rounded-3xl px-6 py-10 text-center">
+      <span className="text-4xl">🗂️</span>
+      <p className="text-sm font-bold text-[var(--dim)]">{text}</p>
+      {action}
+    </div>
+  );
+}
+
+export function StickerLightbox({ sticker, onClose }: { sticker: Sticker; onClose: () => void }) {
+  const { t, toast } = useApp();
+  const queryClient = useQueryClient();
+  const likeMut = useMutation({
+    mutationFn: async () => api.toggleLike({ packId: null, stickerId: sticker.id }),
+    onSuccess: () => queryClient.invalidateQueries(),
+  });
+  const favMut = useMutation({
+    mutationFn: async () => api.toggleFavorite({ packId: null, stickerId: sticker.id }),
+    onSuccess: () => queryClient.invalidateQueries(),
+  });
+  const dlMut = useMutation({
+    mutationFn: async () => api.recordDownload({ packId: null, stickerId: sticker.id, kind: "sticker" }),
+  });
+  const downloadBoth = async () => {
+    if (sticker.url) {
+      await downloadUrl(sticker.url, `${sticker.name || "sticker"}.webp`);
+    }
+    if (sticker.audio) {
+      const ext = sticker.audio.mimeType.includes("ogg") ? "ogg" : sticker.audio.mimeType.includes("webm") ? "webm" : "mp3";
+      await downloadUrl(sticker.audio.url, `${sticker.name || "sticker"}-audio.${ext}`);
+    }
+    dlMut.mutate();
+  };
+  return (
+    <div className="fixed inset-0 z-[85] flex items-center justify-center bg-black/70 p-4" onClick={onClose}>
+      <div className="glass fade-up w-full max-w-sm rounded-3xl p-4" onClick={(e) => e.stopPropagation()}>
+        <div className="checker relative aspect-square overflow-hidden rounded-2xl">
+          {sticker.url && <img src={sticker.url} alt={sticker.name} className="h-full w-full object-contain p-3" />}
+          {sticker.emoji && <span className="absolute bottom-2 end-2 text-2xl">{sticker.emoji}</span>}
+        </div>
+        <p className="mt-3 text-center text-base font-extrabold">{sticker.name}</p>
+        <p className="text-center text-xs text-[var(--dim)]">
+          {sticker.width}×{sticker.height} · {(sticker.sizeBytes / 1024).toFixed(1)} KB · {sticker.downloadCount} {t.downloads}
+        </p>
+        {sticker.audio && (
+          <div className="mt-3">
+            <AudioPlayer url={sticker.audio.url} durationSec={sticker.audio.durationSec} />
+            <p className="mt-2 text-center text-[11px] leading-relaxed text-[var(--dim)]">{t.audioNote}</p>
+          </div>
+        )}
+        <div className="mt-4 flex items-center justify-center gap-2">
+          <button type="button" className="btn-primary flex items-center gap-1.5 rounded-full px-4 py-2 text-sm" onClick={() => void downloadBoth()}>
+            <Download size={15} /> {sticker.audio ? t.downloadStickerAudio : t.download}
+          </button>
+          <button
+            type="button"
+            aria-label="like"
+            className={`glass-soft flex h-10 w-10 items-center justify-center rounded-full ${sticker.liked ? "text-[#25D366]" : ""}`}
+            onClick={() => likeMut.mutate()}
+          >
+            <Heart size={17} fill={sticker.liked ? "currentColor" : "none"} />
+          </button>
+          <button
+            type="button"
+            aria-label={t.favorite}
+            className={`glass-soft flex h-10 w-10 items-center justify-center rounded-full ${sticker.isFavorite ? "text-[#FFC531]" : ""}`}
+            onClick={() => favMut.mutate()}
+          >
+            <Star size={17} fill={sticker.isFavorite ? "currentColor" : "none"} />
+          </button>
+          <ReportButton stickerId={sticker.id} />
+        </div>
+        <button
+          type="button"
+          className="mt-3 w-full rounded-xl py-2 text-sm font-bold text-[var(--dim)]"
+          onClick={() => {
+            void navigator.clipboard?.writeText(`${sticker.name} — StickerHub`).then(() => toast(t.linkCopied)).catch(() => undefined);
+          }}
+        >
+          {t.copyLink}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function ReportButton({ packId, stickerId }: { packId?: number; stickerId?: number }) {
+  const { t, toast } = useApp();
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const mut = useMutation({
+    mutationFn: async () =>
+      api.reportContent({ packId: packId ?? null, stickerId: stickerId ?? null, reason: reason.trim() }),
+    onSuccess: () => {
+      setOpen(false);
+      setReason("");
+      toast(t.reportSent);
+    },
+    onError: (e) => toast((e as Error).message, "err"),
+  });
+  return (
+    <>
+      <button
+        type="button"
+        aria-label={t.report}
+        className="glass-soft flex h-10 w-10 items-center justify-center rounded-full text-[var(--dim)]"
+        onClick={() => setOpen(true)}
+      >
+        <Flag size={16} />
+      </button>
+      {open && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-4">
+          <div className="glass fade-up w-full max-w-sm rounded-3xl p-5">
+            <h3 className="text-lg font-extrabold">{t.reportTitle}</h3>
+            <textarea
+              {...FIELDS.reportContent.reason}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder={t.reportReason}
+              aria-label={t.reportReason}
+              className="glass-soft mt-3 w-full rounded-2xl p-3 text-sm outline-none"
+              rows={3}
+            />
+            <div className="mt-4 flex gap-2">
+              <button
+                type="button"
+                className="btn-primary flex-1 rounded-xl px-4 py-2.5"
+                disabled={reason.trim().length < 3 || mut.isPending}
+                onClick={() => mut.mutate()}
+              >
+                {t.reportSend}
+              </button>
+              <button type="button" className="glass-soft flex-1 rounded-xl px-4 py-2.5 font-bold" onClick={() => setOpen(false)}>
+                {t.cancel}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

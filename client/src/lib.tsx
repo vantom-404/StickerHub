@@ -1,0 +1,608 @@
+// Shared client state: language/direction, toasts, confirm dialog, and helpers
+// (file validation by magic bytes, canvas sticker processing, ZIP export).
+
+import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
+import { api, type ApiResponse } from "./api";
+import { dicts, type Dict, type Lang } from "./i18n";
+
+export type Pack = ApiResponse<typeof api, "listPacks">["packs"][number];
+export type Sticker = ApiResponse<typeof api, "listStickers">["stickers"][number];
+export type Category = ApiResponse<typeof api, "getBootstrap">["categories"][number];
+export type Settings = ApiResponse<typeof api, "getBootstrap">["settings"];
+export type BootstrapUser = ApiResponse<typeof api, "getBootstrap">["user"];
+
+export type Route =
+  | { name: "home" }
+  | { name: "explore"; categoryId?: number | null; query?: string }
+  | { name: "pack"; packId: number }
+  | { name: "upload" }
+  | { name: "maker" }
+  | { name: "categories" }
+  | { name: "profile" }
+  | { name: "admin" };
+
+interface Toast {
+  id: number;
+  text: string;
+  kind: "ok" | "err";
+}
+
+interface AppState {
+  lang: Lang;
+  t: Dict;
+  dir: "rtl" | "ltr";
+  setLang: (l: Lang) => void;
+  route: Route;
+  go: (r: Route) => void;
+  toast: (text: string, kind?: "ok" | "err") => void;
+  toasts: Toast[];
+  confirm: (text: string) => Promise<boolean>;
+  user: BootstrapUser | null;
+  categories: Category[];
+  settings: Settings | null;
+}
+
+const Ctx = createContext<AppState | null>(null);
+
+export function useApp(): AppState {
+  const v = useContext(Ctx);
+  if (!v) throw new Error("useApp outside provider");
+  return v;
+}
+
+export function AppProvider({
+  children,
+  user,
+  categories,
+  settings,
+}: {
+  children: ReactNode;
+  user: BootstrapUser | null;
+  categories: Category[];
+  settings: Settings | null;
+}) {
+  const [lang, setLangState] = useState<Lang>(() => (localStorage.getItem("sh-lang") as Lang) || "ar");
+  const [route, setRoute] = useState<Route>({ name: "home" });
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const confirmRef = useRef<{ resolve: (v: boolean) => void; text: string } | null>(null);
+  const [, force] = useState(0);
+
+  const setLang = useCallback((l: Lang) => {
+    localStorage.setItem("sh-lang", l);
+    setLangState(l);
+  }, []);
+
+  const go = useCallback((r: Route) => {
+    setRoute(r);
+    window.scrollTo({ top: 0 });
+  }, []);
+
+  const toast = useCallback((text: string, kind: "ok" | "err" = "ok") => {
+    const id = Date.now() + Math.random();
+    setToasts((prev) => [...prev, { id, text, kind }]);
+    setTimeout(() => setToasts((prev) => prev.filter((x) => x.id !== id)), 3400);
+  }, []);
+
+  const confirm = useCallback((text: string) => {
+    return new Promise<boolean>((resolve) => {
+      confirmRef.current = { resolve, text };
+      force((n) => n + 1);
+    });
+  }, []);
+
+  const value = useMemo<AppState>(
+    () => ({
+      lang,
+      t: dicts[lang],
+      dir: lang === "ar" ? "rtl" : "ltr",
+      setLang,
+      route,
+      go,
+      toast,
+      toasts,
+      confirm,
+      user,
+      categories,
+      settings,
+    }),
+    [lang, route, go, toast, toasts, confirm, setLang, user, categories, settings],
+  );
+
+  const pending = confirmRef.current;
+
+  return (
+    <Ctx.Provider value={value}>
+      {children}
+      {/* Toasts */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-24 z-[90] flex flex-col items-center gap-2 px-4 md:bottom-6">
+        {toasts.map((x) => (
+          <div
+            key={x.id}
+            className={`toast-in pointer-events-auto rounded-full px-4 py-2 text-sm font-bold shadow-xl ${
+              x.kind === "ok" ? "bg-[#25D366] text-[#04150a]" : "bg-[#dc2626] text-white"
+            }`}
+          >
+            {x.text}
+          </div>
+        ))}
+      </div>
+      {/* Confirm dialog */}
+      {pending && (
+        <div className="fixed inset-0 z-[95] flex items-center justify-center bg-black/60 p-4">
+          <div className="glass fade-up w-full max-w-sm rounded-3xl p-5">
+            <p className="text-base font-bold">{pending.text}</p>
+            <div className="mt-5 flex gap-2">
+              <button
+                type="button"
+                className="flex-1 rounded-xl bg-[#dc2626] px-4 py-2.5 font-bold text-white"
+                onClick={() => {
+                  pending.resolve(true);
+                  confirmRef.current = null;
+                  force((n) => n + 1);
+                }}
+              >
+                {dicts[lang].confirmDelete}
+              </button>
+              <button
+                type="button"
+                className="glass-soft flex-1 rounded-xl px-4 py-2.5 font-bold"
+                onClick={() => {
+                  pending.resolve(false);
+                  confirmRef.current = null;
+                  force((n) => n + 1);
+                }}
+              >
+                {dicts[lang].cancel}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </Ctx.Provider>
+  );
+}
+
+/* ---------------------------------- files ---------------------------------- */
+
+export function fileToB64(file: Blob): Promise<{ dataBase64: string; mimeType: string }> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result ?? "");
+      const comma = result.indexOf(",");
+      resolve({ dataBase64: result.slice(comma + 1), mimeType: file.type || "application/octet-stream" });
+    };
+    reader.onerror = () => reject(new Error("read failed"));
+    reader.readAsDataURL(file);
+  });
+}
+
+export function blobToB64(blob: Blob): Promise<string> {
+  return fileToB64(blob).then((r) => r.dataBase64);
+}
+
+export async function sniffImageKind(file: File): Promise<{ ok: boolean; kind: "static" | "animated"; mime: string }> {
+  const buf = new Uint8Array(await file.slice(0, 64).arrayBuffer());
+  const isPng = buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+  const isWebp =
+    buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 &&
+    buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50;
+  const isJpeg = buf[0] === 0xff && buf[1] === 0xd8;
+  if (isPng) return { ok: true, kind: "static", mime: "image/png" };
+  if (isJpeg) return { ok: true, kind: "static", mime: "image/jpeg" };
+  if (isWebp) {
+    const full = new Uint8Array(await file.arrayBuffer());
+    let animated = false;
+    const limit = Math.min(full.length - 4, 200000);
+    for (let i = 0; i < limit; i++) {
+      if (full[i] === 0x41 && full[i + 1] === 0x4e && full[i + 2] === 0x49 && full[i + 3] === 0x4d) {
+        animated = true;
+        break;
+      }
+    }
+    return { ok: true, kind: animated ? "animated" : "static", mime: "image/webp" };
+  }
+  return { ok: false, kind: "static", mime: file.type };
+}
+
+export function sniffAudioOk(file: File): boolean {
+  return ["audio/mpeg", "audio/mp3", "audio/ogg", "audio/webm", "video/webm"].includes(file.type) || /\.(mp3|ogg|webm)$/i.test(file.name);
+}
+
+export function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function formatDuration(sec: number): string {
+  if (!isFinite(sec) || sec <= 0) return "0:00";
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+export function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+export async function downloadUrl(url: string, filename: string) {
+  const res = await fetch(url);
+  const blob = await res.blob();
+  downloadBlob(blob, filename);
+}
+
+export function packShareText(pack: Pack): string {
+  return `${pack.name} — StickerHub (${pack.stickerCount} stickers)`;
+}
+
+export function whatsAppShareUrl(text: string): string {
+  return `https://wa.me/?text=${encodeURIComponent(text)}`;
+}
+
+/* --------------------------- canvas sticker engine --------------------------- */
+
+export interface StickerStyle {
+  scale: number; // 0.4..1 of canvas
+  offsetX: number; // -200..200 px on 512 canvas
+  offsetY: number;
+  rotation: number; // degrees
+  strokeWidth: number; // 0..40
+  strokeColor: string;
+  shadow: boolean;
+  quality: number; // 0.5..1
+}
+
+export const defaultStyle: StickerStyle = {
+  scale: 0.92,
+  offsetX: 0,
+  offsetY: 0,
+  rotation: 0,
+  strokeWidth: 0,
+  strokeColor: "#ffffff",
+  shadow: false,
+  quality: 0.92,
+};
+
+export interface TextLayer {
+  id: number;
+  text: string;
+  x: number; // 0..512
+  y: number;
+  size: number;
+  color: string;
+  emoji: boolean;
+}
+
+export function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("image load failed"));
+    img.src = src;
+  });
+}
+
+/** Trim fully transparent borders; returns a canvas of the subject only. */
+export function trimCanvas(src: HTMLCanvasElement): HTMLCanvasElement {
+  const ctx = src.getContext("2d");
+  if (!ctx) return src;
+  const { width, height } = src;
+  const data = ctx.getImageData(0, 0, width, height).data;
+  let minX = width, minY = height, maxX = -1, maxY = -1;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const a = data[(y * width + x) * 4 + 3] ?? 0;
+      if (a > 8) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX < 0) return src;
+  const w = maxX - minX + 1;
+  const h = maxY - minY + 1;
+  const out = document.createElement("canvas");
+  out.width = w;
+  out.height = h;
+  out.getContext("2d")?.drawImage(src, minX, minY, w, h, 0, 0, w, h);
+  return out;
+}
+
+/** Chroma-key background removal: flood fill from edges removing near-bg colors. */
+export function chromaRemove(img: HTMLImageElement, tolerance = 42): HTMLCanvasElement {
+  const maxSide = 640;
+  const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+  const w = Math.max(1, Math.round(img.naturalWidth * scale));
+  const h = Math.max(1, Math.round(img.naturalHeight * scale));
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return canvas;
+  ctx.drawImage(img, 0, 0, w, h);
+  const imageData = ctx.getImageData(0, 0, w, h);
+  const d = imageData.data;
+  const px = (x: number, y: number) => (y * w + x) * 4;
+  // Sample background color from the four corners (average).
+  const corners = [px(0, 0), px(w - 1, 0), px(0, h - 1), px(w - 1, h - 1)];
+  let br = 0, bg = 0, bb = 0;
+  for (const c of corners) {
+    br += d[c] ?? 0;
+    bg += d[c + 1] ?? 0;
+    bb += d[c + 2] ?? 0;
+  }
+  br /= 4; bg /= 4; bb /= 4;
+  const dist = (i: number) => {
+    const dr = (d[i] ?? 0) - br;
+    const dg = (d[i + 1] ?? 0) - bg;
+    const db = (d[i + 2] ?? 0) - bb;
+    return Math.sqrt(dr * dr + dg * dg + db * db);
+  };
+  const visited = new Uint8Array(w * h);
+  const queue: number[] = [];
+  const push = (x: number, y: number) => {
+    if (x < 0 || y < 0 || x >= w || y >= h) return;
+    const idx = y * w + x;
+    if (visited[idx]) return;
+    visited[idx] = 1;
+    if (dist(px(x, y)) <= tolerance) queue.push(idx);
+  };
+  for (let x = 0; x < w; x++) { push(x, 0); push(x, h - 1); }
+  for (let y = 0; y < h; y++) { push(0, y); push(w - 1, y); }
+  while (queue.length) {
+    const idx = queue.pop() as number;
+    const x = idx % w;
+    const y = Math.floor(idx / w);
+    const i = px(x, y);
+    const dd = dist(i);
+    d[i + 3] = dd > tolerance * 0.75 ? Math.round(255 * ((dd / tolerance) - 0.75) * 4) : 0;
+    push(x + 1, y); push(x - 1, y); push(x, y + 1); push(x, y - 1);
+  }
+  ctx.putImageData(imageData, 0, 0);
+  return trimCanvas(canvas);
+}
+
+function drawWithStroke(
+  ctx: CanvasRenderingContext2D,
+  src: HTMLCanvasElement,
+  cx: number,
+  cy: number,
+  drawW: number,
+  drawH: number,
+  style: StickerStyle,
+) {
+  const sw = style.strokeWidth;
+  if (sw <= 0) {
+    if (style.shadow) {
+      ctx.save();
+      ctx.shadowColor = "rgba(0,0,0,0.45)";
+      ctx.shadowBlur = 18;
+      ctx.shadowOffsetY = 8;
+      ctx.drawImage(src, cx - drawW / 2, cy - drawH / 2, drawW, drawH);
+      ctx.restore();
+    } else {
+      ctx.drawImage(src, cx - drawW / 2, cy - drawH / 2, drawW, drawH);
+    }
+    return;
+  }
+  // Build silhouette mask from alpha, dilate by stroking the mask repeatedly.
+  const pad = sw + 4;
+  const mask = document.createElement("canvas");
+  mask.width = Math.ceil(drawW) + pad * 2;
+  mask.height = Math.ceil(drawH) + pad * 2;
+  const mctx = mask.getContext("2d");
+  if (!mctx) return;
+  mctx.drawImage(src, pad, pad, drawW, drawH);
+  const mdata = mctx.getImageData(0, 0, mask.width, mask.height);
+  const md = mdata.data;
+  const color = style.strokeColor;
+  const cr = parseInt(color.slice(1, 3), 16);
+  const cg = parseInt(color.slice(3, 5), 16);
+  const cb = parseInt(color.slice(5, 7), 16);
+  for (let i = 0; i < md.length; i += 4) {
+    if ((md[i + 3] ?? 0) > 10) {
+      md[i] = cr; md[i + 1] = cg; md[i + 2] = cb; md[i + 3] = 255;
+    } else {
+      md[i + 3] = 0;
+    }
+  }
+  mctx.putImageData(mdata, 0, 0);
+  const steps = 14;
+  ctx.save();
+  if (style.shadow) {
+    ctx.shadowColor = "rgba(0,0,0,0.4)";
+    ctx.shadowBlur = 16;
+    ctx.shadowOffsetY = 7;
+  }
+  for (let s = 0; s < steps; s++) {
+    const ang = (s / steps) * Math.PI * 2;
+    ctx.drawImage(mask, cx - drawW / 2 - pad + Math.cos(ang) * sw, cy - drawH / 2 - pad + Math.sin(ang) * sw);
+  }
+  ctx.restore();
+  ctx.drawImage(src, cx - drawW / 2, cy - drawH / 2, drawW, drawH);
+}
+
+/** Render the final 512×512 sticker canvas from a (possibly cut-out) source canvas. */
+export function renderSticker(subject: HTMLCanvasElement, style: StickerStyle, texts: TextLayer[]): HTMLCanvasElement {
+  const S = 512;
+  const out = document.createElement("canvas");
+  out.width = S;
+  out.height = S;
+  const ctx = out.getContext("2d");
+  if (!ctx) return out;
+  const trimmed = trimCanvas(subject);
+  const fit = Math.min(S / trimmed.width, S / trimmed.height) * style.scale;
+  const drawW = trimmed.width * fit;
+  const drawH = trimmed.height * fit;
+  ctx.save();
+  ctx.translate(S / 2 + style.offsetX, S / 2 + style.offsetY);
+  ctx.rotate((style.rotation * Math.PI) / 180);
+  ctx.translate(-S / 2, -S / 2);
+  drawWithStroke(ctx, trimmed, S / 2, S / 2, drawW, drawH, style);
+  ctx.restore();
+  for (const layer of texts) {
+    ctx.save();
+    ctx.font = layer.emoji
+      ? `${layer.size}px "Segoe UI Emoji", "Apple Color Emoji", sans-serif`
+      : `800 ${layer.size}px Cairo, Tajawal, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    if (!layer.emoji) {
+      ctx.lineWidth = Math.max(3, layer.size / 7);
+      ctx.strokeStyle = "rgba(11,16,32,0.85)";
+      ctx.strokeText(layer.text, layer.x, layer.y);
+    }
+    ctx.fillStyle = layer.color;
+    ctx.fillText(layer.text, layer.x, layer.y);
+    ctx.restore();
+  }
+  return out;
+}
+
+export function canvasToWebPBlob(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("toBlob failed"))), "image/webp", quality);
+  });
+}
+
+/* -------------------------------- ZIP export -------------------------------- */
+
+interface ExportData {
+  packName: string;
+  publisher: string;
+  tray: { dataBase64?: string; url?: string; mimeType: string } | null;
+  files: Array<{
+    name: string;
+    stickerName: string;
+    emoji: string;
+    dataBase64?: string;
+    url?: string;
+    mimeType: string;
+    audio: { dataBase64?: string; url?: string; mimeType: string; fileName: string } | null;
+  }>;
+}
+
+function b64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+async function resolveBytes(part: { dataBase64?: string; url?: string }): Promise<Uint8Array> {
+  if (part.dataBase64) return b64ToBytes(part.dataBase64);
+  if (part.url) {
+    const res = await fetch(part.url);
+    return new Uint8Array(await res.arrayBuffer());
+  }
+  throw new Error("missing file data");
+}
+
+/* ------------------------- minimal stored ZIP writer ------------------------ */
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(data: Uint8Array): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < data.length; i++) {
+    crc = (CRC_TABLE[(crc ^ (data[i] ?? 0)) & 0xff] ?? 0) ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function zipStore(files: Array<{ name: string; data: Uint8Array }>): Blob {
+  const enc = new TextEncoder();
+  const chunks: Uint8Array[] = [];
+  const central: Uint8Array[] = [];
+  let offset = 0;
+  for (const f of files) {
+    const nameBytes = enc.encode(f.name);
+    const crc = crc32(f.data);
+    const local = new DataView(new ArrayBuffer(30));
+    local.setUint32(0, 0x04034b50, true);
+    local.setUint16(4, 20, true);
+    local.setUint16(6, 0x0800, true); // UTF-8 filename flag
+    local.setUint16(8, 0, true); // stored (no compression)
+    local.setUint32(14, crc, true);
+    local.setUint32(18, f.data.length, true);
+    local.setUint32(22, f.data.length, true);
+    local.setUint16(26, nameBytes.length, true);
+    local.setUint16(28, 0, true);
+    chunks.push(new Uint8Array(local.buffer), nameBytes, f.data);
+    const cen = new DataView(new ArrayBuffer(46));
+    cen.setUint32(0, 0x02014b50, true);
+    cen.setUint16(4, 20, true);
+    cen.setUint16(6, 20, true);
+    cen.setUint16(8, 0x0800, true);
+    cen.setUint16(10, 0, true);
+    cen.setUint32(16, crc, true);
+    cen.setUint32(20, f.data.length, true);
+    cen.setUint32(24, f.data.length, true);
+    cen.setUint16(28, nameBytes.length, true);
+    cen.setUint32(42, offset, true);
+    central.push(new Uint8Array(cen.buffer), nameBytes);
+    offset += 30 + nameBytes.length + f.data.length;
+  }
+  let centralSize = 0;
+  for (const c of central) centralSize += c.length;
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true);
+  end.setUint16(8, files.length, true);
+  end.setUint16(10, files.length, true);
+  end.setUint32(12, centralSize, true);
+  end.setUint32(16, offset, true);
+  const parts: BlobPart[] = [];
+  for (const c of [...chunks, ...central, new Uint8Array(end.buffer)]) {
+    parts.push(c.buffer.slice(c.byteOffset, c.byteOffset + c.byteLength) as ArrayBuffer);
+  }
+  return new Blob(parts, { type: "application/zip" });
+}
+
+export async function buildPackZip(data: ExportData): Promise<Blob> {
+  const files: Array<{ name: string; data: Uint8Array }> = [];
+  const manifestStickers: Array<{ file: string; name: string; emoji: string }> = [];
+  for (const f of data.files) {
+    files.push({ name: `stickers/${f.name}`, data: await resolveBytes(f) });
+    if (f.audio) files.push({ name: `stickers/${f.audio.fileName}`, data: await resolveBytes(f.audio) });
+    manifestStickers.push({ file: f.name, name: f.stickerName, emoji: f.emoji || "😀" });
+  }
+  if (data.tray) {
+    const ext = data.tray.mimeType.includes("png") ? "png" : "webp";
+    files.push({ name: `stickers/tray.${ext}`, data: await resolveBytes(data.tray) });
+  }
+  const manifest = {
+    identifier: `stickerhub-${data.packName.toLowerCase().replace(/\s+/g, "-").slice(0, 40)}`,
+    name: data.packName,
+    publisher: data.publisher,
+    tray_image: data.tray ? `tray.${data.tray.mimeType.includes("png") ? "png" : "webp"}` : (data.files[0]?.name ?? ""),
+    stickers: manifestStickers,
+    generated_by: "StickerHub",
+    note: "Import via a WhatsApp sticker importer app (e.g. Sticker Maker / WStick): create a pack, add these WebP files and the tray image, then tap Add to WhatsApp. Audio files are standalone companions; WhatsApp does not support native audio stickers.",
+  };
+  const enc = new TextEncoder();
+  files.push({ name: "stickers/manifest.json", data: enc.encode(JSON.stringify(manifest, null, 2)) });
+  files.push({
+    name: "stickers/README-استيراد.txt",
+    data: enc.encode(`حزمة: ${data.packName}\nالناشر: ${data.publisher}\n\nخطوات الاستيراد إلى واتساب:\n1) فك ضغط هذا الملف.\n2) افتح تطبيق استيراد ملصقات (Sticker Maker أو WStick).\n3) أنشئ حزمة جديدة وأضف ملفات WebP بالترتيب، واختر صورة tray كأيقونة للحزمة.\n4) اضغط "إضافة إلى واتساب".\n\nملاحظة: ملفات الصوت (إن وجدت) ملفات مستقلة مرافقة للملصقات داخل StickerHub فقط؛ واتساب لا يدعم الملصقات الصوتية أصلاً.\n`),
+  });
+  return zipStore(files);
+}
