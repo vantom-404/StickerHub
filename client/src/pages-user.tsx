@@ -1,21 +1,299 @@
 // Profile page (edit profile, my packs, favorites) and Admin dashboard
 // (stats + storage usage, review queue, users, reports, categories, settings).
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-BarChart3, Check, Cloud, Download, Flag, HardDrive, Heart, Pencil, Plus,
-Settings2, ShieldCheck, Trash2, Users, X,
+BarChart3, Check, Cloud, Download, Flag, HardDrive, Heart, LogIn, LogOut, Pencil, Plus,
+Settings2, ShieldCheck, Trash2, UploadCloud, UserPlus, Users, X,
 } from "lucide-react";
 import { api } from "./api";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
-import { fileToB64, formatBytes, useApp, type Sticker } from "./lib";
+import { fileToB64, formatBytes, sniffImageKind, useApp, type Sticker } from "./lib";
+import {
+  createCloudPack, deleteCloudPack, fetchCloudProfile, fetchMyCloudPacks,
+  updateCloudPackStatus, uploadCloudAvatar, uploadCloudSticker, useCloud,
+  type CloudPack, type CloudProfile,
+} from "./supabase";
 import { CategoryIcon, EmptyState, PackCard, SkeletonGrid, StickerLightbox, StickerTile } from "./components";
 
 const FIELDS = actionFields<typeof Actions>();
 
 const FREE_STORAGE_BUDGET = 1024 * 1024 * 1024; // 1 GB free-tier reference budget
+
+/* --------------------------- Supabase cloud card --------------------------- */
+/* Email/password Auth against Supabase, the auto-created profile row, the
+ * user's own cloud packs, and real Storage uploads (stickers + avatar).
+ * When the env vars are missing it renders a clear not-configured notice
+ * and nothing else changes — the local app keeps working. */
+
+function SupabaseCard() {
+  const { t, toast, confirm } = useApp();
+  const { config, client, session, user } = useCloud();
+  const [mode, setMode] = useState<"signin" | "signup">("signin");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [username, setUsername] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [profile, setProfile] = useState<CloudProfile | null>(null);
+  const [myPacks, setMyPacks] = useState<CloudPack[]>([]);
+  const [newPackName, setNewPackName] = useState("");
+  const [newPackDesc, setNewPackDesc] = useState("");
+  const [reloadKey, setReloadKey] = useState(0);
+  const stickerFileRef = useRef<HTMLInputElement>(null);
+  const targetPackRef = useRef<number | null>(null);
+  const avatarRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!user) {
+      setProfile(null);
+      setMyPacks([]);
+      return;
+    }
+    let alive = true;
+    void (async () => {
+      try {
+        const [p, packs] = await Promise.all([fetchCloudProfile(user.id), fetchMyCloudPacks(user.id)]);
+        if (alive) {
+          setProfile(p);
+          setMyPacks(packs);
+        }
+      } catch (e) {
+        if (alive) toast((e as Error).message, "err");
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [user, reloadKey, toast]);
+
+  const authSubmit = async () => {
+    if (!client || !email.trim() || password.length < 6) return;
+    setBusy(true);
+    try {
+      if (mode === "signup") {
+        const { data, error } = await client.auth.signUp({
+          email: email.trim(),
+          password,
+          options: { data: { display_name: displayName.trim(), username: username.trim() } },
+        });
+        if (error) throw error;
+        if (!data.session) toast(t.cloudCheckEmail);
+        else toast(t.saved);
+      } else {
+        const { error } = await client.auth.signInWithPassword({ email: email.trim(), password });
+        if (error) throw error;
+        toast(t.saved);
+      }
+    } catch (e) {
+      toast((e as Error).message, "err");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const createPack = async () => {
+    if (!user || !newPackName.trim()) return;
+    setBusy(true);
+    try {
+      await createCloudPack({ ownerId: user.id, name: newPackName.trim(), description: newPackDesc.trim(), status: "published" });
+      setNewPackName("");
+      setNewPackDesc("");
+      setReloadKey((k) => k + 1);
+      toast(t.cloudPackCreated);
+    } catch (e) {
+      toast((e as Error).message, "err");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onStickerFile = async (f: File) => {
+    if (!user || targetPackRef.current == null) return;
+    const sniff = await sniffImageKind(f);
+    if (!sniff.ok) {
+      toast(t.fileBadType, "err");
+      return;
+    }
+    setBusy(true);
+    try {
+      await uploadCloudSticker({
+        userId: user.id,
+        packId: targetPackRef.current,
+        blob: f,
+        name: f.name.replace(/\.[^.]+$/, ""),
+        emoji: "",
+        kind: sniff.kind,
+        sortOrder: 99,
+      });
+      setReloadKey((k) => k + 1);
+      toast(t.cloudStickerUploaded);
+    } catch (e) {
+      toast((e as Error).message, "err");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onAvatarFile = async (f: File) => {
+    if (!user) return;
+    setBusy(true);
+    try {
+      await uploadCloudAvatar({ userId: user.id, file: f });
+      setReloadKey((k) => k + 1);
+      toast(t.cloudAvatarDone);
+    } catch (e) {
+      toast((e as Error).message, "err");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="glass mt-6 rounded-[2rem] p-6">
+      <h2 className="flex items-center gap-2 text-lg font-black">
+        <Cloud size={19} className="text-[#7C5CFC]" /> {t.cloudTitle}
+      </h2>
+
+      {config === undefined && <div className="skeleton mt-4 h-10 w-full" />}
+
+      {config === null && (
+        <div className="mt-3">
+          <p className="font-black text-[#FFC531]">{t.cloudNotConfigured}</p>
+          <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">{t.cloudNotConfiguredHint}</p>
+        </div>
+      )}
+
+      {config && !session && (
+        <div className="mt-4 space-y-3">
+          <div className="glass-soft inline-flex rounded-full p-1">
+            <button type="button" className={`flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-bold ${mode === "signin" ? "btn-primary" : ""}`} onClick={() => setMode("signin")}>
+              <LogIn size={14} /> {t.cloudSignIn}
+            </button>
+            <button type="button" className={`flex items-center gap-1.5 rounded-full px-4 py-1.5 text-sm font-bold ${mode === "signup" ? "btn-primary" : ""}`} onClick={() => setMode("signup")}>
+              <UserPlus size={14} /> {t.cloudSignUp}
+            </button>
+          </div>
+          {mode === "signup" && (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block text-sm font-bold">
+                {t.cloudDisplayName}
+                <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} maxLength={60} className="glass-soft mt-1 w-full rounded-xl px-3 py-2 text-sm outline-none" autoComplete="name" />
+              </label>
+              <label className="block text-sm font-bold">
+                {t.cloudUsername}
+                <input value={username} onChange={(e) => setUsername(e.target.value)} maxLength={30} className="glass-soft mt-1 w-full rounded-xl px-3 py-2 text-sm outline-none" dir="ltr" autoComplete="username" />
+              </label>
+            </div>
+          )}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block text-sm font-bold">
+              {t.cloudEmail}
+              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={120} className="glass-soft mt-1 w-full rounded-xl px-3 py-2 text-sm outline-none" dir="ltr" autoComplete="email" />
+            </label>
+            <label className="block text-sm font-bold">
+              {t.cloudPassword}
+              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} maxLength={72} className="glass-soft mt-1 w-full rounded-xl px-3 py-2 text-sm outline-none" dir="ltr" autoComplete={mode === "signup" ? "new-password" : "current-password"} />
+            </label>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className="btn-primary rounded-full px-6 py-2.5 text-sm" disabled={busy || !email.trim() || password.length < 6} onClick={() => void authSubmit()}>
+              {mode === "signup" ? t.cloudSignUp : t.cloudSignIn}
+            </button>
+            <span className="text-xs leading-relaxed text-[var(--dim)]">{t.cloudNeedSignIn}</span>
+          </div>
+        </div>
+      )}
+
+      {config && session && user && (
+        <div className="mt-4 space-y-4">
+          <div className="flex flex-wrap items-center gap-3">
+            {profile?.avatarUrl ? (
+              <img src={profile.avatarUrl} alt="" className="h-11 w-11 rounded-full border border-[#7C5CFC]/50 object-cover" />
+            ) : (
+              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-gradient-to-br from-[#7C5CFC] to-[#25D366] font-black text-white">
+                {(profile?.displayName ?? user.email ?? "?").slice(0, 1)}
+              </span>
+            )}
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-extrabold">{profile?.displayName || user.email}</p>
+              <p className="truncate text-xs text-[var(--dim)]">
+                {t.cloudSignedInAs} {user.email}
+                {profile?.username ? ` · @${profile.username}` : ""}
+              </p>
+            </div>
+            <button type="button" className="glass-soft flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold" disabled={busy} onClick={() => avatarRef.current?.click()}>
+              <UploadCloud size={13} /> {t.cloudAvatarBtn}
+            </button>
+            <input ref={avatarRef} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" aria-label={t.cloudAvatarBtn}
+              onChange={(e) => { const f = e.target.files?.[0]; if (f) void onAvatarFile(f); e.target.value = ""; }} />
+            <button type="button" className="glass-soft flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold text-[#f87171]"
+              onClick={async () => { await client?.auth.signOut(); }}>
+              <LogOut size={13} /> {t.cloudSignOut}
+            </button>
+          </div>
+
+          <div className="border-t border-white/10 pt-4">
+            <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+              <input value={newPackName} onChange={(e) => setNewPackName(e.target.value)} maxLength={80} placeholder={t.packName} aria-label={t.packName} className="glass-soft rounded-xl px-3 py-2 text-sm outline-none" />
+              <input value={newPackDesc} onChange={(e) => setNewPackDesc(e.target.value)} maxLength={300} placeholder={t.packDesc} aria-label={t.packDesc} className="glass-soft rounded-xl px-3 py-2 text-sm outline-none" />
+              <button type="button" className="btn-accent flex items-center justify-center gap-1.5 rounded-full px-4 py-2 text-sm" disabled={busy || !newPackName.trim()} onClick={() => void createPack()}>
+                <Plus size={15} /> {t.cloudCreatePack}
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <h3 className="text-sm font-black">{t.cloudMyPacks} ({myPacks.length})</h3>
+            {myPacks.length === 0 ? (
+              <p className="mt-2 text-sm text-[var(--dim)]">{t.cloudEmpty}</p>
+            ) : (
+              <div className="mt-2 space-y-2">
+                {myPacks.map((p) => (
+                  <div key={p.id} className="glass-soft flex flex-wrap items-center gap-2 rounded-2xl px-3.5 py-2.5">
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-bold">{p.name}</span>
+                      <span className="block text-[11px] text-[var(--dim)]">{p.stickerCount} {t.stickersCount} · {p.status}</span>
+                    </span>
+                    <button type="button" className="btn-primary flex items-center gap-1 rounded-full px-3 py-1.5 text-xs" disabled={busy}
+                      onClick={() => { targetPackRef.current = p.id; stickerFileRef.current?.click(); }}>
+                      <UploadCloud size={12} /> {t.cloudUploadStickerBtn}
+                    </button>
+                    <button type="button" className="glass-soft rounded-full px-3 py-1.5 text-xs font-bold" disabled={busy}
+                      onClick={async () => {
+                        try {
+                          await updateCloudPackStatus(p.id, p.status === "published" ? "draft" : "published");
+                          setReloadKey((k) => k + 1);
+                          toast(t.saved);
+                        } catch (e) { toast((e as Error).message, "err"); }
+                      }}>
+                      {p.status === "published" ? t.cloudUnpublish : t.cloudPublish}
+                    </button>
+                    <button type="button" aria-label={t.delete} className="glass-soft flex h-8 w-8 items-center justify-center rounded-full text-[#f87171]" disabled={busy}
+                      onClick={async () => {
+                        if (!(await confirm(t.deleteConfirm))) return;
+                        try {
+                          await deleteCloudPack(p.id);
+                          setReloadKey((k) => k + 1);
+                          toast(t.saved);
+                        } catch (e) { toast((e as Error).message, "err"); }
+                      }}>
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <input ref={stickerFileRef} type="file" accept="image/png,image/webp,image/jpeg" className="hidden" aria-label={t.cloudUploadStickerBtn}
+              onChange={(e) => { const f = e.target.files?.[0]; if (f) void onStickerFile(f); e.target.value = ""; }} />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function ProfilePage() {
   const { t, user, go, toast } = useApp();
@@ -103,6 +381,8 @@ export function ProfilePage() {
           </div>
         )}
       </div>
+
+      <SupabaseCard />
 
       <div className="glass-soft mt-6 inline-flex rounded-full p-1">
         <button type="button" className={`rounded-full px-5 py-2 text-sm font-bold ${tab === "mine" ? "btn-primary" : ""}`} onClick={() => setTab("mine")}>{t.myPacks}</button>

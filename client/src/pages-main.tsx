@@ -2,11 +2,14 @@
 
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Download, Heart, Search, Sparkles, TrendingUp, Users, Wand2 } from "lucide-react";
+import { Cloud, Download, Heart, Search, Sparkles, TrendingUp, Users, Wand2 } from "lucide-react";
 import { api } from "./api";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import { useApp, type Sticker } from "./lib";
+import {
+  fetchCloudStickers, fetchPublicCloudPacks, recordCloudDownload, toggleCloudFavorite, useCloud,
+} from "./supabase";
 import { CategoryIcon, EmptyState, PackCard, SkeletonGrid, StickerLightbox, StickerTile } from "./components";
 
 const FIELDS = actionFields<typeof Actions>();
@@ -17,6 +20,126 @@ function SectionTitle({ title, action }: { title: React.ReactNode; action?: Reac
       <h2 className="text-xl font-black">{title}</h2>
       {action}
     </div>
+  );
+}
+
+/* --------------------- Supabase public cloud packs ------------------------ */
+/* Published packs from Supabase, readable without signing in (RLS allows
+ * anonymous select on published packs). Hidden entirely while the cloud
+ * config is still loading; a clear notice shows when it is not configured. */
+
+function CloudStickerThumb({ packId, alt }: { packId: number; alt: string }) {
+  const q = useQuery({ queryKey: ["cloud-stickers", packId], queryFn: () => fetchCloudStickers(packId) });
+  const first = q.data?.find((s) => s.imageUrl);
+  if (!first?.imageUrl) {
+    return (
+      <div className="flex h-full items-center justify-center text-[var(--dim)]">
+        <Cloud size={28} />
+      </div>
+    );
+  }
+  return <img src={first.imageUrl} alt={alt} className="h-full w-full object-contain p-2" loading="lazy" />;
+}
+
+function CloudPacksSection() {
+  const { t, toast } = useApp();
+  const { config, user } = useCloud();
+  const [favIds, setFavIds] = useState<Set<number>>(new Set());
+  const packsQ = useQuery({
+    queryKey: ["cloud-public-packs"],
+    queryFn: fetchPublicCloudPacks,
+    enabled: !!config,
+  });
+
+  if (config === undefined) return null;
+
+  const title = (
+    <span className="flex items-center gap-2">
+      <Cloud size={19} className="text-[#7C5CFC]" />
+      {t.cloudPacksTitle}
+    </span>
+  );
+
+  if (config === null) {
+    return (
+      <>
+        <SectionTitle title={title} />
+        <div className="glass rounded-3xl p-5">
+          <p className="font-black text-[#FFC531]">{t.cloudNotConfigured}</p>
+          <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">{t.cloudNotConfiguredHint}</p>
+        </div>
+      </>
+    );
+  }
+
+  const packs = packsQ.data ?? [];
+  return (
+    <>
+      <SectionTitle title={title} />
+      {packsQ.isPending ? (
+        <SkeletonGrid count={4} />
+      ) : packsQ.isError ? (
+        <EmptyState text={(packsQ.error as Error)?.message ?? t.errorGeneric} />
+      ) : packs.length === 0 ? (
+        <EmptyState text={t.cloudEmpty} />
+      ) : (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+          {packs.map((p) => (
+            <div key={p.id} className="glass card-hover overflow-hidden rounded-3xl">
+              <div className="checker aspect-square">
+                {p.coverUrl ? (
+                  <img src={p.coverUrl} alt={p.name} className="h-full w-full object-contain p-2" loading="lazy" />
+                ) : (
+                  <CloudStickerThumb packId={p.id} alt={p.name} />
+                )}
+              </div>
+              <div className="p-3">
+                <p className="truncate text-sm font-extrabold">{p.name}</p>
+                <p className="mt-0.5 truncate text-[11px] font-bold text-[var(--dim)]">
+                  {t.by} {p.ownerName} · {p.stickerCount} {t.stickersCount}
+                </p>
+                <div className="mt-2 flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    aria-label={t.myFavorites}
+                    className={`flex h-8 w-8 items-center justify-center rounded-full ${favIds.has(p.id) ? "bg-[#dc2626] text-white" : "glass-soft"}`}
+                    onClick={async () => {
+                      if (!user) { toast(t.cloudNeedSignIn, "err"); return; }
+                      try {
+                        const nowFav = await toggleCloudFavorite({ userId: user.id, packId: p.id });
+                        setFavIds((prev) => {
+                          const next = new Set(prev);
+                          if (nowFav) next.add(p.id); else next.delete(p.id);
+                          return next;
+                        });
+                        toast(t.saved);
+                      } catch (e) {
+                        toast((e as Error).message, "err");
+                      }
+                    }}
+                  >
+                    <Heart size={14} />
+                  </button>
+                  {p.zipUrl && (
+                    <a
+                      href={p.zipUrl}
+                      download
+                      className="btn-primary flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs"
+                      onClick={() => { void recordCloudDownload({ userId: user?.id ?? null, packId: p.id }); }}
+                    >
+                      <Download size={13} /> ZIP
+                    </a>
+                  )}
+                  <span className="ms-auto flex items-center gap-1 text-[11px] font-bold text-[var(--dim)]">
+                    <Download size={11} /> {p.downloadCount}
+                  </span>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -62,6 +185,9 @@ export function HomePage() {
           <div className="mt-5 flex flex-wrap gap-2">
             <button type="button" className="btn-accent flex items-center gap-2 rounded-full px-5 py-2.5 text-sm" onClick={() => go({ name: "maker" })}>
               <Wand2 size={16} /> {t.heroCtaMaker}
+            </button>
+            <button type="button" className="btn-primary rounded-full px-5 py-2.5 text-sm" onClick={() => go({ name: "gallery" })}>
+              🖼️ {t.galleryTitle}
             </button>
             <button type="button" className="glass-soft rounded-full px-5 py-2.5 text-sm font-bold" onClick={() => go({ name: "explore" })}>
               {t.heroCtaExplore}
@@ -147,7 +273,9 @@ export function HomePage() {
           )}
           {data.recentStickers.length > 0 && (
             <>
-              <SectionTitle title={t.recentStickersTitle} />
+              <SectionTitle title={t.recentStickersTitle} action={
+                <button type="button" className="text-sm font-bold text-[#25D366]" onClick={() => go({ name: "gallery" })}>{t.gallery} ←</button>
+              } />
               <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4 lg:grid-cols-6">
                 {data.recentStickers.map((s) => <StickerTile key={s.id} sticker={s} onOpen={setLightbox} />)}
               </div>
@@ -171,6 +299,7 @@ export function HomePage() {
           )}
         </>
       )}
+      <CloudPacksSection />
       {lightbox && <StickerLightbox sticker={lightbox} onClose={() => setLightbox(null)} />}
     </div>
   );

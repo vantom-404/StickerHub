@@ -15,6 +15,7 @@ buildPackZip, downloadBlob, downloadUrl, fetchFile, fileToB64, formatBytes, load
 readPackZip, shareFiles, sniffAudioOk, sniffImageKind, useApp, whatsAppShareUrl, type Sticker,
 } from "./lib";
 import { AudioPlayer, CategoryIcon, EmptyState, ImporterApps, ReportButton, SkeletonGrid, StickerLightbox } from "./components";
+import { getSupabase, syncPackToCloud, type SyncStickerInput } from "./supabase";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -494,6 +495,7 @@ export function UploadPage() {
     const valid = items.filter((i) => !i.error);
     if (valid.length === 0) { toast(t.emptyStickers, "err"); return; }
     setProgress(0);
+    const cloudItems: SyncStickerInput[] = [];
     try {
       const { packId } = await api.createPack({ name: name.trim(), description: description.trim(), categoryId, publish: "publish" });
       const createdIds: number[] = [];
@@ -512,6 +514,7 @@ export function UploadPage() {
           height: 512,
         });
         createdIds.push(stickerId);
+        cloudItems.push({ dataBase64: conv.dataBase64, mimeType: conv.mimeType, name: item.name, emoji: item.emoji, kind: item.kind });
         if (item.audioFile) {
           const { dataBase64, mimeType } = await fileToB64(item.audioFile);
           const dur = await new Promise<number>((resolve) => {
@@ -527,6 +530,42 @@ export function UploadPage() {
       if (coverId) await api.updatePack({ packId, coverStickerId: coverId });
       queryClient.invalidateQueries();
       toast(t.uploadDone);
+      // Mirror the pack into Supabase when a cloud session exists: pack row,
+      // sticker files in the sticker-images bucket (+ stickers rows with
+      // image_url/object_key), and the pack ZIP in sticker-packs. The local
+      // save already succeeded, so a cloud failure is reported, not fatal.
+      try {
+        const sb = await getSupabase();
+        if (sb) {
+          const { data: sess } = await sb.auth.getSession();
+          if (sess.session) {
+            const first = cloudItems[0];
+            const zip = await buildPackZip({
+              packName: name.trim(),
+              publisher: sess.session.user.email ?? "StickerHub",
+              tray: first ? { dataBase64: first.dataBase64, mimeType: first.mimeType } : null,
+              files: cloudItems.map((c, i) => ({
+                name: `sticker-${String(i + 1).padStart(2, "0")}.webp`,
+                stickerName: c.name,
+                emoji: c.emoji,
+                dataBase64: c.dataBase64,
+                mimeType: c.mimeType,
+                audio: null,
+              })),
+            });
+            await syncPackToCloud({
+              userId: sess.session.user.id,
+              name: name.trim(),
+              description: description.trim(),
+              stickers: cloudItems,
+              zip,
+            });
+            toast(t.cloudSyncDone);
+          }
+        }
+      } catch {
+        toast(t.cloudSyncFailed, "err");
+      }
       go({ name: "pack", packId });
     } catch (e) {
       toast((e as Error).message, "err");

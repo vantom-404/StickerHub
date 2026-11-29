@@ -2,6 +2,7 @@
 // favorites, likes, downloads, reports, admin, settings, AI background removal.
 
 import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk";
+import { PrivilegedContracts } from "@space/privileged";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import * as schema from "./schema";
 
@@ -55,6 +56,16 @@ const stickerShape = z.object({
   isFavorite: z.boolean(),
   audio: audioShape,
 });
+
+const galleryStickerShape = stickerShape.extend({
+  packName: z.string(),
+  ownerName: z.string(),
+  ownerUsername: z.string(),
+  isGalleryPack: z.boolean(),
+});
+
+const GALLERY_PACK_NAME = "معرض الأعضاء";
+const GALLERY_PACK_DESC = "حزمة المعرض الجماعي — ستيكرات جاهزة يضيفها الأعضاء مباشرة إلى معرض StickerHub وتظهر فوراً للجميع.";
 
 const packSummaryShape = z.object({
   id: z.number(),
@@ -179,6 +190,11 @@ function decodeBase64(dataBase64: string): Uint8Array {
 
 const okResponse = z.object({ ok: z.literal(true) });
 
+const cloudConfigResponse = z.object({
+  supabaseUrl: z.string().nullable(),
+  supabasePublishableKey: z.string().nullable(),
+});
+
 export const Actions = {
   getBootstrap: defineAction({
     description: "Returns the current profile, categories, and app settings.",
@@ -211,6 +227,16 @@ export const Actions = {
         categories: cats.map((c) => ({ id: c.id, nameAr: c.nameAr, nameEn: c.nameEn, icon: c.icon })),
         settings: await getSettings(db),
       };
+    },
+  }),
+
+  getCloudConfig: defineAction({
+    description: "Returns the public Supabase connection config (project URL and publishable key) read from environment variables via a privileged host function, or nulls when Supabase is not configured.",
+    request: z.object({}),
+    response: cloudConfigResponse,
+    privileged: [PrivilegedContracts.getSupabaseEnvConfig],
+    handler: async (ctx): Promise<z.infer<typeof cloudConfigResponse>> => {
+      return ctx.executePrivileged(PrivilegedContracts.getSupabaseEnvConfig, {});
     },
   }),
 
@@ -358,6 +384,128 @@ export const Actions = {
       else if (args.sort === "liked") shaped.sort((a, b) => b.likeCount - a.likeCount);
       else shaped.sort((a, b) => b.id - a.id);
       return { stickers: shaped.slice(0, args.limit) };
+    },
+  }),
+
+  getGallery: defineAction({
+    description: "Returns the members gallery: every sticker from published packs (including the community gallery packs) enriched with pack and contributor info, plus gallery totals.",
+    request: z.object({
+      query: z.string().max(100).default(""),
+      type: z.enum(["all", "static", "animated", "audio"]).default("all"),
+      sort: z.enum(["newest", "popular", "liked"]).default("newest"),
+      limit: z.number().int().positive().max(120).default(60),
+    }),
+    response: z.object({
+      stickers: z.array(galleryStickerShape),
+      totals: z.object({ stickers: z.number(), members: z.number(), downloads: z.number() }),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const user = await ensureUser(ctx);
+      const published = await db.select().from(schema.stickerPacks).where(eq(schema.stickerPacks.status, "published"));
+      if (published.length === 0) return { stickers: [], totals: { stickers: 0, members: 0, downloads: 0 } };
+      const packById = new Map(published.map((p) => [p.id, p]));
+      const publishedIds = published.map((p) => p.id);
+      const rows = await db.select().from(schema.stickers).where(inArray(schema.stickers.packId, publishedIds));
+      const base = await shapeStickers(ctx, db, rows, user.id);
+      // Enrich with pack + contributor info
+      const ownerCache = new Map<number, { displayName: string; username: string }>();
+      const enriched = [];
+      for (const s of base) {
+        const pack = packById.get(s.packId);
+        let owner = pack ? ownerCache.get(pack.ownerId) : undefined;
+        if (pack && !owner) {
+          const orow = await db.select().from(schema.users).where(eq(schema.users.id, pack.ownerId)).limit(1);
+          owner = { displayName: orow[0]?.displayName ?? "", username: orow[0]?.username ?? "" };
+          ownerCache.set(pack.ownerId, owner);
+        }
+        enriched.push({
+          ...s,
+          packName: pack?.name ?? "",
+          ownerName: owner?.displayName ?? "",
+          ownerUsername: owner?.username ?? "",
+          isGalleryPack: pack?.name === GALLERY_PACK_NAME,
+        });
+      }
+      let filtered = enriched;
+      const q = args.query.trim().toLowerCase();
+      if (q) filtered = filtered.filter((s) => s.name.toLowerCase().includes(q) || s.emoji.includes(q) || s.packName.toLowerCase().includes(q) || s.ownerName.toLowerCase().includes(q));
+      if (args.type === "animated") filtered = filtered.filter((s) => s.kind === "animated");
+      if (args.type === "static") filtered = filtered.filter((s) => s.kind === "static");
+      if (args.type === "audio") filtered = filtered.filter((s) => s.audio != null);
+      if (args.sort === "popular") filtered.sort((a, b) => b.downloadCount - a.downloadCount);
+      else if (args.sort === "liked") filtered.sort((a, b) => b.likeCount - a.likeCount);
+      else filtered.sort((a, b) => b.id - a.id);
+      const memberIds = new Set(published.map((p) => p.ownerId));
+      const totalDownloads = enriched.reduce((sum, s) => sum + s.downloadCount, 0);
+      return {
+        stickers: filtered.slice(0, args.limit),
+        totals: { stickers: enriched.length, members: memberIds.size, downloads: totalDownloads },
+      };
+    },
+  }),
+
+  addGallerySticker: defineAction({
+    description: "Adds one ready-made sticker directly to the members gallery: finds or creates the current user's published community gallery pack and stores the sticker there so it appears in the gallery immediately.",
+    request: z.object({
+      name: z.string().trim().max(60).default(""),
+      emoji: z.string().max(8).default(""),
+      dataBase64: z.string().min(10).max(MAX_IMAGE_B64),
+      mimeType: z.string().max(60),
+      kind: z.enum(["static", "animated"]).default("static"),
+      width: z.number().int().positive().max(4096).default(512),
+      height: z.number().int().positive().max(4096).default(512),
+    }),
+    response: z.object({ stickerId: z.number(), packId: z.number(), url: z.string().nullable() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const user = await ensureUser(ctx);
+      const settings = await getSettings(db);
+      const bytes = decodeBase64(args.dataBase64);
+      if (bytes.byteLength > settings.maxStickerBytes) throw new Error("حجم الملصق أكبر من الحد المسموح");
+      // Find or create this user's gallery pack (published immediately)
+      let packRows = await db
+        .select()
+        .from(schema.stickerPacks)
+        .where(and(eq(schema.stickerPacks.ownerId, user.id), eq(schema.stickerPacks.name, GALLERY_PACK_NAME)))
+        .limit(1);
+      let pack = packRows[0];
+      if (!pack) {
+        const inserted = await db
+          .insert(schema.stickerPacks)
+          .values({ ownerId: user.id, name: GALLERY_PACK_NAME, description: GALLERY_PACK_DESC, categoryId: null, status: "published" })
+          .returning();
+        pack = inserted[0];
+        if (!pack) throw new Error("failed to create gallery pack");
+      } else if (pack.status !== "published") {
+        await db.update(schema.stickerPacks).set({ status: "published" }).where(eq(schema.stickerPacks.id, pack.id));
+        pack = { ...pack, status: "published" as const };
+      }
+      const key = `stickers/${pack.id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      await ctx.blobs.put(key, bytes, { contentType: args.mimeType });
+      const maxOrder = await db.select({ n: sql<number>`coalesce(max(sort_order), -1)` }).from(schema.stickers).where(eq(schema.stickers.packId, pack.id));
+      const insertedSticker = await db
+        .insert(schema.stickers)
+        .values({
+          packId: pack.id,
+          name: args.name.trim() || "ستيكر المعرض",
+          emoji: args.emoji,
+          blobKey: key,
+          mimeType: args.mimeType,
+          kind: args.kind,
+          width: args.width,
+          height: args.height,
+          sizeBytes: bytes.byteLength,
+          sortOrder: (maxOrder[0]?.n ?? -1) + 1,
+        })
+        .returning({ id: schema.stickers.id });
+      const row = insertedSticker[0];
+      if (!row) throw new Error("failed to add gallery sticker");
+      if (!pack.coverBlobKey) {
+        await db.update(schema.stickerPacks).set({ coverBlobKey: key }).where(eq(schema.stickerPacks.id, pack.id));
+      }
+      ctx.invalidateQueries();
+      return { stickerId: row.id, packId: pack.id, url: await blobUrl(ctx, key) };
     },
   }),
 

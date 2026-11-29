@@ -3,11 +3,12 @@
 
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Compass, Home, LayoutGrid, ShieldCheck, UploadCloud, User, Wand2 } from "lucide-react";
+import { Compass, Home, Images, LayoutGrid, ShieldCheck, UploadCloud, User, Wand2 } from "lucide-react";
 import { setFailureNoticeText } from "@hatch/space-sdk/client";
 import { api } from "./api";
 import { AppProvider, useApp, type Route } from "./lib";
 import { HomePage, ExplorePage, CategoriesPage } from "./pages-main";
+import { GalleryPage } from "./pages-gallery";
 import { PackDetailPage, UploadPage } from "./pages-pack";
 import { MakerPage } from "./Maker";
 import { ProfilePage, AdminPage } from "./pages-user";
@@ -25,11 +26,13 @@ function Shell() {
   const navItems: Array<{ route: Route; label: string; icon: React.ReactNode; key: string }> = [
     { route: { name: "home" }, label: t.home, icon: <Home size={20} />, key: "home" },
     { route: { name: "explore" }, label: t.explore, icon: <Compass size={20} />, key: "explore" },
+    { route: { name: "gallery" }, label: t.gallery, icon: <Images size={20} />, key: "gallery" },
     { route: { name: "maker" }, label: t.maker, icon: <Wand2 size={20} />, key: "maker" },
     { route: { name: "upload" }, label: t.upload, icon: <UploadCloud size={20} />, key: "upload" },
     { route: { name: "categories" }, label: t.navCategories, icon: <LayoutGrid size={20} />, key: "categories" },
     { route: { name: "profile" }, label: t.profile, icon: <User size={20} />, key: "profile" },
   ];
+  const mobileNavItems = navItems.filter((i) => ["home", "explore", "gallery", "maker", "profile"].includes(i.key));
   const isActive = (key: string) =>
     route.name === key || (key === "explore" && route.name === "pack");
 
@@ -108,6 +111,7 @@ function Shell() {
             initialQuery={route.query ?? ""}
           />
         )}
+        {route.name === "gallery" && <GalleryPage />}
         {route.name === "pack" && <PackDetailPage key={route.packId} packId={route.packId} />}
         {route.name === "upload" && <UploadPage />}
         {route.name === "maker" && <MakerPage />}
@@ -119,7 +123,7 @@ function Shell() {
       {/* Mobile bottom nav */}
       <nav className="glass fixed inset-x-0 bottom-0 z-50 pb-safe md:hidden" aria-label="mobile">
         <div className="grid grid-cols-5">
-          {navItems.slice(0, 5).map((item) => (
+          {mobileNavItems.map((item) => (
             <button
               key={item.key}
               type="button"

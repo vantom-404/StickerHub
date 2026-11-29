@@ -14,12 +14,15 @@ export type BootstrapUser = ApiResponse<typeof api, "getBootstrap">["user"];
 export type Route =
   | { name: "home" }
   | { name: "explore"; categoryId?: number | null; query?: string }
+  | { name: "gallery" }
   | { name: "pack"; packId: number }
   | { name: "upload" }
   | { name: "maker" }
   | { name: "categories" }
   | { name: "profile" }
   | { name: "admin" };
+
+export type GallerySticker = ApiResponse<typeof api, "getGallery">["stickers"][number];
 
 interface Toast {
   id: number;

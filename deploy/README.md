@@ -32,9 +32,17 @@ Rules that keep it free:
 2. **Supabase**
    - Create a free project at supabase.com.
    - Open the SQL editor and run `supabase-schema.sql` from this folder
-     (creates users, categories, sticker_packs, stickers, sticker_audio,
-     favorites, likes, downloads, reports + RLS policies).
+     (creates profiles — auto-filled by a trigger on every Auth signup —
+     categories, sticker_packs, stickers, sticker_audio, favorites, likes,
+     downloads, reports, indexes, RLS policies, and the Storage buckets
+     `sticker-images`, `sticker-packs`, `user-avatars` with their policies).
    - Enable Auth providers you want (email by default).
+   - The app reads its connection from environment variables only:
+     `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` (see the
+     project-root `.env.example`, names only). When they are missing, the
+     app shows a clear "Supabase not configured" notice and keeps running
+     on its local storage. Published packs are readable without signing
+     in; only a pack's owner can edit or delete it (RLS).
 3. **Cloudflare R2**
    - Create a bucket named `stickerhub` (private).
    - Create an R2 API token with Object Read & Write on that bucket.
@@ -50,7 +58,7 @@ Rules that keep it free:
    - Connect the GitHub repo. Build command: `bun run build` (or
      `npm run build`), output directory: `dist`.
    - Set environment variables from `.env.example` (public keys only:
-     `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_API_BASE`).
+     `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`, `VITE_API_BASE`).
    - Deploy — you get `https://stickerhub.pages.dev` with HTTPS.
 6. **Verify**: sign up, create a pack in the Maker, upload, export the ZIP,
    and import it with a sticker importer app (Sticker Maker / WStick).
