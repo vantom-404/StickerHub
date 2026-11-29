@@ -4,12 +4,15 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
 Cat, Download, Flag, Gamepad2, Heart, Laugh, MessageCircle, MoonStar, Music,
-PartyPopper, Pause, Play, Smile, Sparkles, Star, Volume2,
+PartyPopper, Pause, Play, Send, Smile, Sparkles, Star, Volume2,
 } from "lucide-react";
 import { api } from "./api";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
-import { downloadUrl, useApp, type Pack, type Sticker } from "./lib";
+import {
+IMPORTER_APPS, downloadUrl, fetchFile, isAndroidDevice, isIOSDevice, shareFiles,
+useApp, type Pack, type Sticker,
+} from "./lib";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -29,6 +32,38 @@ export function CategoryIcon({ icon, size = 20 }: { icon: string; size?: number 
     case "star": return <Star {...props} />;
     default: return <Sparkles {...props} />;
   }
+}
+
+/** Store links to importer apps that add a pack's WebP files to WhatsApp.
+ *  Shows the current device's store first; on desktop shows both. */
+export function ImporterApps() {
+  const { t } = useApp();
+  const ios = isIOSDevice();
+  const android = isAndroidDevice();
+  const links: Array<{ label: string; url: string }> = [];
+  for (const app of IMPORTER_APPS) {
+    if (!ios && app.android) links.push({ label: `${app.name} · ${t.storeAndroid}`, url: app.android });
+    if (!android && app.ios) links.push({ label: `${app.name} · ${t.storeIos}`, url: app.ios });
+  }
+  if (links.length === 0) return null;
+  return (
+    <div className="mt-3">
+      <p className="text-xs font-bold text-[var(--dim)]">{t.importerAppsTitle}</p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        {links.map((l) => (
+          <a
+            key={l.url}
+            href={l.url}
+            target="_blank"
+            rel="noreferrer"
+            className="glass-soft rounded-full px-3.5 py-1.5 text-xs font-bold text-[#25D366]"
+          >
+            {l.label}
+          </a>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 export function AudioPlayer({ url, durationSec }: { url: string; durationSec: number }) {
@@ -265,6 +300,10 @@ export function StickerLightbox({ sticker, onClose }: { sticker: Sticker; onClos
   const dlMut = useMutation({
     mutationFn: async () => api.recordDownload({ packId: null, stickerId: sticker.id, kind: "sticker" }),
   });
+  const dlWaMut = useMutation({
+    mutationFn: async () => api.recordDownload({ packId: null, stickerId: sticker.id, kind: "whatsapp_sticker" }),
+  });
+  const [sending, setSending] = useState(false);
   const downloadBoth = async () => {
     if (sticker.url) {
       await downloadUrl(sticker.url, `${sticker.name || "sticker"}.webp`);
@@ -274,6 +313,32 @@ export function StickerLightbox({ sticker, onClose }: { sticker: Sticker; onClos
       await downloadUrl(sticker.audio.url, `${sticker.name || "sticker"}-audio.${ext}`);
     }
     dlMut.mutate();
+  };
+  /** Share the actual sticker file (WebP) through the system share sheet so
+   *  the user can pick WhatsApp; falls back to a plain download. */
+  const sendToWhatsApp = async () => {
+    if (!sticker.url || sending) return;
+    setSending(true);
+    try {
+      const file = await fetchFile(sticker.url, `${sticker.name || "sticker"}.webp`);
+      const files = [file];
+      if (sticker.audio) {
+        const ext = sticker.audio.mimeType.includes("ogg") ? "ogg" : sticker.audio.mimeType.includes("webm") ? "webm" : "mp3";
+        files.push(await fetchFile(sticker.audio.url, `${sticker.name || "sticker"}-audio.${ext}`));
+      }
+      const outcome = await shareFiles(files, `${sticker.name} — StickerHub`);
+      if (outcome === "shared") {
+        dlWaMut.mutate();
+        toast(t.sharePackDone);
+      } else if (outcome === "unsupported") {
+        await downloadBoth();
+        toast(t.shareUnsupported, "err");
+      }
+    } catch {
+      toast(t.errorGeneric, "err");
+    } finally {
+      setSending(false);
+    }
   };
   return (
     <div className="fixed inset-0 z-[85] flex items-center justify-center bg-black/70 p-4" onClick={onClose}>
@@ -293,7 +358,10 @@ export function StickerLightbox({ sticker, onClose }: { sticker: Sticker; onClos
           </div>
         )}
         <div className="mt-4 flex items-center justify-center gap-2">
-          <button type="button" className="btn-primary flex items-center gap-1.5 rounded-full px-4 py-2 text-sm" onClick={() => void downloadBoth()}>
+          <button type="button" className="btn-primary flex items-center gap-1.5 rounded-full px-4 py-2 text-sm" disabled={sending} onClick={() => void sendToWhatsApp()}>
+            <Send size={15} /> {sending ? t.processing : t.sendToWhatsApp}
+          </button>
+          <button type="button" className="glass-soft flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-bold" onClick={() => void downloadBoth()}>
             <Download size={15} /> {sticker.audio ? t.downloadStickerAudio : t.download}
           </button>
           <button
@@ -323,6 +391,7 @@ export function StickerLightbox({ sticker, onClose }: { sticker: Sticker; onClos
         >
           {t.copyLink}
         </button>
+        <ImporterApps />
       </div>
     </div>
   );

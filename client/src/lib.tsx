@@ -181,7 +181,7 @@ export function blobToB64(blob: Blob): Promise<string> {
   return fileToB64(blob).then((r) => r.dataBase64);
 }
 
-export async function sniffImageKind(file: File): Promise<{ ok: boolean; kind: "static" | "animated"; mime: string }> {
+export async function sniffImageKind(file: Blob): Promise<{ ok: boolean; kind: "static" | "animated"; mime: string }> {
   const buf = new Uint8Array(await file.slice(0, 64).arrayBuffer());
   const isPng = buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
   const isWebp =
@@ -246,6 +246,70 @@ export function packShareText(pack: Pack): string {
 export function whatsAppShareUrl(text: string): string {
   return `https://wa.me/?text=${encodeURIComponent(text)}`;
 }
+
+/* --------------------- WhatsApp file sharing (Web Share) -------------------- */
+/*
+ * WhatsApp has no web API that installs a sticker pack directly: packs enter
+ * WhatsApp only through a sticker importer app (WAStickerApps on Android,
+ * Sticker Maker Studio on iOS) or WhatsApp's own in-chat sticker creator.
+ * The honest, working routes this app uses:
+ *  1. Share the real files (pack ZIP / sticker WebP) through the system
+ *     share sheet (Web Share API Level 2) — the user picks the importer app
+ *     (or WhatsApp itself for a single sticker) and finishes there.
+ *  2. Fall back to downloading the files plus step-by-step import guidance.
+ *  3. wa.me text shares for telling friends about a pack.
+ */
+
+export function canShareFiles(files: File[]): boolean {
+  try {
+    return typeof navigator !== "undefined" && "canShare" in navigator && navigator.canShare({ files });
+  } catch {
+    return false;
+  }
+}
+
+export type ShareOutcome = "shared" | "aborted" | "unsupported";
+
+export async function shareFiles(files: File[], text: string): Promise<ShareOutcome> {
+  if (!canShareFiles(files)) return "unsupported";
+  try {
+    await navigator.share({ files, text });
+    return "shared";
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "AbortError") return "aborted";
+    return "unsupported";
+  }
+}
+
+export async function fetchFile(url: string, filename: string): Promise<File> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error("fetch failed");
+  const blob = await res.blob();
+  return new File([blob], filename, { type: blob.type || "image/webp" });
+}
+
+export function isIOSDevice(): boolean {
+  return /iPhone|iPad|iPod/i.test(navigator.userAgent);
+}
+
+export function isAndroidDevice(): boolean {
+  return /Android/i.test(navigator.userAgent);
+}
+
+/** Sticker importer apps that can add a pack ZIP's WebP files to WhatsApp.
+ *  Store URLs verified from live store listings (see DATA-PLAN.md). */
+export const IMPORTER_APPS: Array<{ name: string; android: string | null; ios: string | null }> = [
+  {
+    name: "Sticker Maker",
+    android: "https://play.google.com/store/apps/details?id=com.stickify.stickermaker&hl=en",
+    ios: "https://apps.apple.com/us/app/sticker-maker-studio/id1443326857",
+  },
+  {
+    name: "WSTicK",
+    android: "https://play.google.com/store/apps/details?id=com.wstick.hk&pcampaignid=web_share",
+    ios: null,
+  },
+];
 
 /* --------------------------- canvas sticker engine --------------------------- */
 
@@ -599,10 +663,142 @@ export async function buildPackZip(data: ExportData): Promise<Blob> {
     note: "Import via a WhatsApp sticker importer app (e.g. Sticker Maker / WStick): create a pack, add these WebP files and the tray image, then tap Add to WhatsApp. Audio files are standalone companions; WhatsApp does not support native audio stickers.",
   };
   const enc = new TextEncoder();
-  files.push({ name: "stickers/manifest.json", data: enc.encode(JSON.stringify(manifest, null, 2)) });
-  files.push({
+  files.push({ name: "stickers/manifest.json", data: enc.encode(JSON.stringify(manifest, null, 2)) });  files.push({
     name: "stickers/README-استيراد.txt",
-    data: enc.encode(`حزمة: ${data.packName}\nالناشر: ${data.publisher}\n\nخطوات الاستيراد إلى واتساب:\n1) فك ضغط هذا الملف.\n2) افتح تطبيق استيراد ملصقات (Sticker Maker أو WStick).\n3) أنشئ حزمة جديدة وأضف ملفات WebP بالترتيب، واختر صورة tray كأيقونة للحزمة.\n4) اضغط "إضافة إلى واتساب".\n\nملاحظة: ملفات الصوت (إن وجدت) ملفات مستقلة مرافقة للملصقات داخل StickerHub فقط؛ واتساب لا يدعم الملصقات الصوتية أصلاً.\n`),
+    data: enc.encode(`حزمة: ${data.packName}\nالناشر: ${data.publisher}\n\nخطوات الاستيراد إلى واتساب:\n1) فك ضغط هذا الملف — أو شارك ملف ZIP نفسه من هاتفك إلى تطبيق الاستيراد مباشرة.\n2) افتح تطبيق استيراد ملصقات (Sticker Maker أو WSTicK).\n3) أنشئ حزمة جديدة وأضف ملفات WebP بالترتيب، واختر صورة tray كأيقونة للحزمة.\n4) اضغط "إضافة إلى واتساب".\n\nملاحظة: ملفات الصوت (إن وجدت) ملفات مستقلة مرافقة للملصقات داخل StickerHub فقط؛ واتساب لا يدعم الملصقات الصوتية أصلاً.\n`),
   });
   return zipStore(files);
+}
+
+/* ------------------------- ZIP import (pack reader) ------------------------- */
+/*
+ * Reads a sticker-pack ZIP back in — e.g. a pack exported from StickerHub,
+ * or sticker files a user pulled out of WhatsApp (Android keeps received
+ * stickers as .webp files under Android/media/com.whatsapp/WhatsApp/Media/
+ * "WhatsApp Stickers"). Supports stored and deflated entries, reads the
+ * StickerHub manifest.json when present for names/emojis/cover.
+ */
+
+export interface ZipEntry {
+  name: string;
+  data: Uint8Array;
+}
+
+function u8ToArrayBuffer(u8: Uint8Array): ArrayBuffer {
+  return u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength) as ArrayBuffer;
+}
+
+async function inflateRaw(data: Uint8Array): Promise<Uint8Array> {
+  const DS = (globalThis as { DecompressionStream?: typeof DecompressionStream }).DecompressionStream;
+  if (!DS) throw new Error("deflate unsupported in this browser");
+  const stream = new Blob([u8ToArrayBuffer(data)]).stream().pipeThrough(new DS("deflate-raw"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+export async function readZipEntries(input: ArrayBuffer): Promise<ZipEntry[]> {
+  const view = new DataView(input);
+  const bytes = new Uint8Array(input);
+  let eocd = -1;
+  const scanFloor = Math.max(0, bytes.length - 22 - 65536);
+  for (let i = bytes.length - 22; i >= scanFloor; i--) {
+    if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error("not a zip file");
+  const count = view.getUint16(eocd + 10, true);
+  let off = view.getUint32(eocd + 16, true);
+  const dec = new TextDecoder();
+  const entries: ZipEntry[] = [];
+  for (let n = 0; n < count; n++) {
+    if (off + 46 > bytes.length || view.getUint32(off, true) !== 0x02014b50) break;
+    const method = view.getUint16(off + 10, true);
+    const compSize = view.getUint32(off + 20, true);
+    const nameLen = view.getUint16(off + 28, true);
+    const extraLen = view.getUint16(off + 30, true);
+    const commentLen = view.getUint16(off + 32, true);
+    const localOff = view.getUint32(off + 42, true);
+    const name = dec.decode(bytes.subarray(off + 46, off + 46 + nameLen));
+    const lNameLen = view.getUint16(localOff + 26, true);
+    const lExtraLen = view.getUint16(localOff + 28, true);
+    const dataStart = localOff + 30 + lNameLen + lExtraLen;
+    const comp = bytes.subarray(dataStart, dataStart + compSize);
+    let data: Uint8Array;
+    if (method === 0) data = new Uint8Array(comp);
+    else if (method === 8) data = await inflateRaw(comp);
+    else throw new Error("unsupported zip compression");
+    if (!name.endsWith("/")) entries.push({ name, data });
+    off += 46 + nameLen + extraLen + commentLen;
+  }
+  return entries;
+}
+
+export interface ImportedPackZip {
+  name: string;
+  files: File[];
+  names: string[];
+  emojis: string[];
+  coverIndex: number;
+}
+
+export async function readPackZip(file: File): Promise<ImportedPackZip> {
+  const entries = await readZipEntries(await file.arrayBuffer());
+  const base = (p: string) => p.split("/").pop() ?? p;
+  const picked: Array<{ entry: ZipEntry; stickerName: string; emoji: string }> = [];
+  let name = "";
+  let coverIndex = 0;
+
+  const manifestEntry = entries.find((e) => base(e.name) === "manifest.json");
+  if (manifestEntry) {
+    try {
+      const m = JSON.parse(new TextDecoder().decode(manifestEntry.data)) as {
+        name?: unknown;
+        tray_image?: unknown;
+        stickers?: Array<{ file?: unknown; name?: unknown; emoji?: unknown }>;
+      };
+      if (typeof m.name === "string") name = m.name;
+      const list = Array.isArray(m.stickers) ? m.stickers : [];
+      for (const s of list) {
+        const f = typeof s?.file === "string" ? s.file : "";
+        if (!f) continue;
+        const entry = entries.find((e) => e.name === f || base(e.name) === f);
+        if (entry) {
+          picked.push({
+            entry,
+            stickerName: typeof s.name === "string" ? s.name : "",
+            emoji: typeof s.emoji === "string" ? s.emoji : "",
+          });
+        }
+      }
+      const tray = typeof m.tray_image === "string" ? m.tray_image : "";
+      const ci = list.findIndex((s) => s?.file === tray);
+      if (ci >= 0 && ci < picked.length) coverIndex = ci;
+    } catch {
+      // fall through to the loose-file scan below
+    }
+  }
+
+  if (picked.length === 0) {
+    const images = entries
+      .filter((e) => /\.(webp|png)$/i.test(e.name) && !/^tray\.(webp|png)$/i.test(base(e.name)))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    for (const e of images) {
+      picked.push({ entry: e, stickerName: base(e.name).replace(/\.[^.]+$/, ""), emoji: "" });
+    }
+  }
+
+  if (picked.length === 0) throw new Error("no stickers found in zip");
+
+  const files = picked.map((p, i) => {
+    const isPng = p.entry.name.toLowerCase().endsWith(".png");
+    const type = isPng ? "image/png" : "image/webp";
+    const fname = base(p.entry.name) || `sticker-${i + 1}.webp`;
+    return new File([u8ToArrayBuffer(p.entry.data)], fname, { type });
+  });
+
+  return {
+    name,
+    files,
+    names: picked.map((p) => p.stickerName),
+    emojis: picked.map((p) => p.emoji),
+    coverIndex,
+  };
 }

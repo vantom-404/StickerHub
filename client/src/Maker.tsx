@@ -13,9 +13,10 @@ import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import {
 buildPackZip, canvasToWebPBlob, chromaRemove, defaultStyle, downloadBlob,
-fileToB64, formatBytes, loadImage, renderSticker, trimCanvas, useApp,
+fileToB64, formatBytes, loadImage, renderSticker, shareFiles, trimCanvas, useApp,
 type StickerStyle, type TextLayer,
 } from "./lib";
+import { ImporterApps } from "./components";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -265,35 +266,63 @@ export function MakerPage() {
     return canvasToWebPBlob(canvas, item.style.quality);
   };
 
+  const buildZipBlobLocal = async (): Promise<Blob> => {
+    const files = [];
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (!it) continue;
+      const blob = await finalBlob(it);
+      const { dataBase64 } = await fileToB64(blob);
+      files.push({
+        name: `${String(i + 1).padStart(2, "0")}.webp`,
+        stickerName: it.name,
+        emoji: it.emoji,
+        dataBase64,
+        mimeType: "image/webp",
+        audio: null,
+      });
+    }
+    const coverItem = items.find((i) => i.id === coverId) ?? items[0];
+    let tray = null;
+    if (coverItem) {
+      const blob = await finalBlob(coverItem);
+      const { dataBase64 } = await fileToB64(blob);
+      tray = { dataBase64, mimeType: "image/webp" };
+    }
+    return buildPackZip({ packName: packName || "My Stickers", publisher: "StickerHub Maker", tray, files });
+  };
+
   const exportZipLocal = async () => {
     if (items.length === 0) return;
     setBusy(true);
     try {
-      const files = [];
-      for (let i = 0; i < items.length; i++) {
-        const it = items[i];
-        if (!it) continue;
-        const blob = await finalBlob(it);
-        const { dataBase64 } = await fileToB64(blob);
-        files.push({
-          name: `${String(i + 1).padStart(2, "0")}.webp`,
-          stickerName: it.name,
-          emoji: it.emoji,
-          dataBase64,
-          mimeType: "image/webp",
-          audio: null,
-        });
-      }
-      const coverItem = items.find((i) => i.id === coverId) ?? items[0];
-      let tray = null;
-      if (coverItem) {
-        const blob = await finalBlob(coverItem);
-        const { dataBase64 } = await fileToB64(blob);
-        tray = { dataBase64, mimeType: "image/webp" };
-      }
-      const zip = await buildPackZip({ packName: packName || "My Stickers", publisher: "StickerHub Maker", tray, files });
+      const zip = await buildZipBlobLocal();
       downloadBlob(zip, `${(packName || "stickers").replace(/\s+/g, "-")}.zip`);
       toast(t.saved);
+    } catch (e) {
+      toast((e as Error).message, "err");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Share the pack ZIP through the system share sheet so a sticker
+   *  importer app can add it to WhatsApp; downloads as a fallback. */
+  const shareZipWhatsApp = async () => {
+    if (items.length === 0) return;
+    setBusy(true);
+    toast(t.sharePackPreparing);
+    try {
+      const zip = await buildZipBlobLocal();
+      const filename = `${(packName || "stickers").replace(/\s+/g, "-")}.zip`;
+      const file = new File([zip], filename, { type: "application/zip" });
+      const outcome = await shareFiles([file], packName || "StickerHub");
+      if (outcome === "shared") {
+        toast(t.sharePackDone);
+      } else if (outcome === "unsupported") {
+        downloadBlob(zip, filename);
+        toast(t.shareUnsupported, "err");
+      }
     } catch (e) {
       toast((e as Error).message, "err");
     } finally {
@@ -654,8 +683,14 @@ export function MakerPage() {
               </div>
             ))}
           </div>
-          <p className="glass-soft mt-4 rounded-2xl p-3 text-sm leading-relaxed text-[#CBD5E1]">{t.importSteps}</p>
+          <div className="glass-soft mt-4 rounded-2xl p-3">
+            <p className="text-sm leading-relaxed text-[#CBD5E1]">{t.importSteps}</p>
+            <ImporterApps />
+          </div>
           <div className="mt-5 flex flex-wrap gap-2">
+            <button type="button" className="btn-primary flex items-center gap-2 rounded-full px-5 py-3 text-sm" disabled={busy} onClick={() => void shareZipWhatsApp()}>
+              <Send size={16} /> {t.addToWhatsApp}
+            </button>
             <button type="button" className="btn-accent flex items-center gap-2 rounded-full px-5 py-3 text-sm" disabled={busy} onClick={() => void exportZipLocal()}>
               <Download size={16} /> {t.exportZip}
             </button>

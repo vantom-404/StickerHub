@@ -4,17 +4,17 @@
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-Check, Download, Heart, Info, Link2, Mic, Music, Send, Share2, Star,
+Check, Download, FileArchive, Heart, Info, Link2, MessageCircle, Mic, Music, Send, Share2, Star,
 StopCircle, Trash2, UploadCloud, X,
 } from "lucide-react";
 import { api } from "./api";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import {
-buildPackZip, downloadBlob, fileToB64, formatBytes, loadImage, sniffAudioOk,
-sniffImageKind, useApp, whatsAppShareUrl, type Sticker,
+buildPackZip, downloadBlob, downloadUrl, fetchFile, fileToB64, formatBytes, loadImage,
+readPackZip, shareFiles, sniffAudioOk, sniffImageKind, useApp, whatsAppShareUrl, type Sticker,
 } from "./lib";
-import { AudioPlayer, CategoryIcon, EmptyState, ReportButton, SkeletonGrid, StickerLightbox } from "./components";
+import { AudioPlayer, CategoryIcon, EmptyState, ImporterApps, ReportButton, SkeletonGrid, StickerLightbox } from "./components";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -113,13 +113,21 @@ export function PackDetailPage({ packId }: { packId: number }) {
     onSuccess: () => queryClient.invalidateQueries(),
   });
   const dlRecordMut = useMutation({ mutationFn: async (kind: string) => api.recordDownload({ packId, stickerId: null, kind }) });
+  const dlStickerMut = useMutation({
+    mutationFn: async (stickerId: number) => api.recordDownload({ packId: null, stickerId, kind: "whatsapp_sticker" }),
+  });
+  const [adding, setAdding] = useState(false);
+
+  const buildZipBlob = async () => {
+    const data = await api.getPackExport({ packId });
+    return buildPackZip(data);
+  };
 
   const exportZip = async () => {
     if (!pack) return;
     setExporting(true);
     try {
-      const data = await api.getPackExport({ packId });
-      const blob = await buildPackZip(data);
+      const blob = await buildZipBlob();
       downloadBlob(blob, `${pack.name.replace(/\s+/g, "-")}-stickerhub.zip`);
       dlRecordMut.mutate("pack_zip");
       toast(t.saved);
@@ -130,13 +138,66 @@ export function PackDetailPage({ packId }: { packId: number }) {
     }
   };
 
+  const shareText = pack
+    ? t.packShareText.replace("{name}", pack.name).replace("{count}", String(pack.stickerCount))
+    : "";
+
+  /**
+   * Real "Add to WhatsApp" route: build the pack ZIP and hand the actual
+   * file to the system share sheet, where the user picks a sticker importer
+   * app (the only platform-supported way in). Without file sharing, fall
+   * back to downloading the ZIP and opening the step-by-step panel.
+   */
+  const addToWhatsApp = async () => {
+    if (!pack || adding) return;
+    setAdding(true);
+    toast(t.sharePackPreparing);
+    try {
+      const blob = await buildZipBlob();
+      const filename = `${pack.name.replace(/\s+/g, "-")}-stickerhub.zip`;
+      const file = new File([blob], filename, { type: "application/zip" });
+      const outcome = await shareFiles([file], shareText);
+      if (outcome === "shared") {
+        dlRecordMut.mutate("whatsapp_add");
+        toast(t.sharePackDone);
+        setShowSteps(true);
+      } else if (outcome === "unsupported") {
+        downloadBlob(blob, filename);
+        dlRecordMut.mutate("pack_zip");
+        setShowSteps(true);
+        toast(t.shareUnsupported, "err");
+      }
+    } catch (e) {
+      toast((e as Error).message, "err");
+    } finally {
+      setAdding(false);
+    }
+  };
+
+  /** Send one sticker's real WebP file via the share sheet (WhatsApp target). */
+  const sendSticker = async (s: Sticker) => {
+    if (!s.url) return;
+    try {
+      const file = await fetchFile(s.url, `${s.name || "sticker"}.webp`);
+      const outcome = await shareFiles([file], `${s.name} — StickerHub`);
+      if (outcome === "shared") {
+        dlStickerMut.mutate(s.id);
+        toast(t.sharePackDone);
+      } else if (outcome === "unsupported") {
+        await downloadUrl(s.url, `${s.name || "sticker"}.webp`);
+        toast(t.shareUnsupported, "err");
+      }
+    } catch {
+      toast(t.errorGeneric, "err");
+    }
+  };
+
   const sharePack = async () => {
     if (!pack) return;
-    const text = `${pack.name} — StickerHub · ${pack.stickerCount} stickers`;
     if (navigator.share) {
-      try { await navigator.share({ title: pack.name, text }); } catch { /* dismissed */ }
+      try { await navigator.share({ title: pack.name, text: shareText }); } catch { /* dismissed */ }
     } else {
-      await navigator.clipboard?.writeText(text).catch(() => undefined);
+      await navigator.clipboard?.writeText(shareText).catch(() => undefined);
       toast(t.linkCopied);
     }
   };
@@ -173,14 +234,22 @@ export function PackDetailPage({ packId }: { packId: number }) {
               <span className="flex items-center gap-1.5"><Heart size={15} /> {pack.likeCount} {t.likes}</span>
             </div>
             <div className="mt-5 flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="btn-primary flex items-center gap-2 rounded-full px-5 py-2.5 text-sm"
+                disabled={adding}
+                onClick={() => void addToWhatsApp()}
+              >
+                <Send size={16} /> {adding ? t.processing : t.addToWhatsApp}
+              </button>
               <a
-                href={whatsAppShareUrl(`${pack.name} — StickerHub`)}
+                href={whatsAppShareUrl(shareText)}
                 target="_blank"
                 rel="noreferrer"
-                className="btn-primary flex items-center gap-2 rounded-full px-5 py-2.5 text-sm"
+                className="glass-soft flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-bold text-[#25D366]"
                 onClick={() => dlRecordMut.mutate("whatsapp_share")}
               >
-                <Send size={16} /> {t.addToWhatsApp}
+                <MessageCircle size={16} /> {t.shareOnWhatsApp}
               </a>
               <button type="button" className="btn-accent flex items-center gap-2 rounded-full px-5 py-2.5 text-sm" disabled={exporting} onClick={() => void exportZip()}>
                 <Download size={16} /> {exporting ? t.processing : t.downloadZip}
@@ -192,7 +261,7 @@ export function PackDetailPage({ packId }: { packId: number }) {
                 type="button"
                 aria-label={t.copyLink}
                 className="glass-soft flex h-10 w-10 items-center justify-center rounded-full"
-                onClick={() => { void navigator.clipboard?.writeText(`${pack.name} — StickerHub`).then(() => toast(t.linkCopied)).catch(() => undefined); }}
+                onClick={() => { void navigator.clipboard?.writeText(shareText).then(() => toast(t.linkCopied)).catch(() => undefined); }}
               >
                 <Link2 size={17} />
               </button>
@@ -227,7 +296,12 @@ export function PackDetailPage({ packId }: { packId: number }) {
             <button type="button" className="mt-4 flex items-center gap-1.5 text-sm font-bold text-[#25D366]" onClick={() => setShowSteps((v) => !v)}>
               <Info size={15} /> {t.importStepsTitle}
             </button>
-            {showSteps && <p className="glass-soft fade-up mt-2 rounded-2xl p-3 text-sm leading-relaxed text-[#CBD5E1]">{t.importSteps}</p>}
+            {showSteps && (
+              <div className="glass-soft fade-up mt-2 rounded-2xl p-3">
+                <p className="text-sm leading-relaxed text-[#CBD5E1]">{t.importSteps}</p>
+                <ImporterApps />
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -246,7 +320,18 @@ export function PackDetailPage({ packId }: { packId: number }) {
                 {s.emoji && <span className="absolute bottom-1.5 end-1.5 text-lg">{s.emoji}</span>}
               </button>
               <div className="px-2 py-1.5">
-                <p className="line-clamp-1 text-xs font-bold">{s.name}</p>
+                <div className="flex items-center justify-between gap-1">
+                  <p className="line-clamp-1 text-xs font-bold">{s.name}</p>
+                  <button
+                    type="button"
+                    aria-label={t.sendToWhatsApp}
+                    title={t.sendToWhatsApp}
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#25D366]/20 text-[#25D366]"
+                    onClick={() => void sendSticker(s)}
+                  >
+                    <Send size={12} />
+                  </button>
+                </div>
                 {s.audio && <div className="mt-1.5"><AudioPlayer url={s.audio.url} durationSec={s.audio.durationSec} /></div>}
                 {isOwner && (
                   <div className="mt-1.5 flex flex-wrap gap-1">
@@ -321,18 +406,19 @@ export function UploadPage() {
   const [dragOver, setDragOver] = useState(false);
   const [progress, setProgress] = useState(-1);
   const [nameError, setNameError] = useState("");
+  const [zipBusy, setZipBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const zipRef = useRef<HTMLInputElement>(null);
   const dragIdx = useRef<number | null>(null);
 
   const maxSticker = settings?.maxStickerBytes ?? 2097152;
   const maxAudio = settings?.maxAudioBytes ?? 5242880;
   const maxCount = settings?.maxStickersPerPack ?? 30;
 
-  const addFiles = async (files: FileList | File[]) => {
-    const list = Array.from(files);
+  const buildItems = async (files: File[], baseCount: number): Promise<UploadItem[]> => {
     const next: UploadItem[] = [];
-    for (const f of list) {
-      if (items.length + next.length >= maxCount) break;
+    for (const f of files) {
+      if (baseCount + next.length >= maxCount) break;
       const sniff = await sniffImageKind(f);
       if (!sniff.ok) {
         next.push({ id: itemSeq++, file: f, url: "", kind: "static", mime: f.type, name: f.name.replace(/\.[^.]+$/, ""), emoji: "", audioFile: null, audioName: "", error: t.fileBadType });
@@ -344,7 +430,43 @@ export function UploadPage() {
       }
       next.push({ id: itemSeq++, file: f, url: URL.createObjectURL(f), kind: sniff.kind, mime: sniff.mime, name: f.name.replace(/\.[^.]+$/, ""), emoji: "", audioFile: null, audioName: "", error: "" });
     }
-    setItems((prev) => [...prev, ...next]);
+    return next;
+  };
+
+  const addFiles = async (files: FileList | File[]) => {
+    const list = Array.from(files);
+    const zips = list.filter((f) => /\.zip$/i.test(f.name) || f.type === "application/zip");
+    const images = list.filter((f) => !zips.includes(f));
+    if (images.length > 0) {
+      const next = await buildItems(images, items.length);
+      setItems((prev) => [...prev, ...next]);
+    }
+    for (const z of zips) await importZip(z);
+  };
+
+  /** Import a whole pack ZIP (StickerHub export or any sticker app):
+   *  stickers, names, emojis, pack name and cover are read automatically. */
+  const importZip = async (f: File) => {
+    setZipBusy(true);
+    toast(t.importZipReading);
+    try {
+      const data = await readPackZip(f);
+      const built = await buildItems(data.files, items.length);
+      const named = built.map((it, i) => ({
+        ...it,
+        name: data.names[i] ? data.names[i] : it.name,
+        emoji: data.emojis[i] ? data.emojis[i] : it.emoji,
+      }));
+      const offset = items.length;
+      setItems((prev) => [...prev, ...named]);
+      if (data.name && !name.trim()) setName(data.name);
+      if (named.length > 0) setCoverIdx(offset + Math.min(data.coverIndex, named.length - 1));
+      toast(t.importZipDone.replace("{n}", String(named.filter((x) => !x.error).length)));
+    } catch {
+      toast(t.importZipError, "err");
+    } finally {
+      setZipBusy(false);
+    }
   };
 
   const toWebP512 = async (item: UploadItem): Promise<{ dataBase64: string; mimeType: string }> => {
@@ -416,6 +538,33 @@ export function UploadPage() {
     <div className="fade-up mx-auto max-w-3xl">
       <h1 className="text-2xl font-black md:text-3xl">{t.uploadTitle}</h1>
       <p className="mt-1 text-sm text-[var(--dim)]">{t.uploadSubtitle}</p>
+
+      {/* Import stickers you already have in WhatsApp */}
+      <div className="glass mt-6 rounded-3xl p-5">
+        <h2 className="flex items-center gap-2 text-base font-black text-[#25D366]">
+          <MessageCircle size={18} /> {t.importFromWhatsApp}
+        </h2>
+        <p className="mt-2 text-sm leading-relaxed text-[#CBD5E1]">{t.importFromWhatsAppSteps}</p>
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className="btn-primary flex items-center gap-2 rounded-full px-5 py-2.5 text-sm"
+            disabled={zipBusy}
+            onClick={() => zipRef.current?.click()}
+          >
+            <FileArchive size={16} /> {zipBusy ? t.importZipReading : t.importZipBtn}
+          </button>
+          <input
+            ref={zipRef}
+            type="file"
+            accept=".zip,application/zip"
+            className="hidden"
+            aria-label={t.importZipBtn}
+            onChange={(e) => { const f = e.target.files?.[0]; if (f) void importZip(f); e.target.value = ""; }}
+          />
+          <span className="text-xs leading-relaxed text-[var(--dim)]">{t.importZipHint}</span>
+        </div>
+      </div>
 
       <div className="glass mt-6 rounded-3xl p-5">
         <label className="block text-sm font-bold" htmlFor="up-name">{t.packName}</label>
