@@ -1,10 +1,10 @@
 // Pack detail page (share / ZIP export / WhatsApp / owner management) and
 // the Upload page (drag & drop sticker files + audio attach + recording).
 
-import { useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-Check, Download, FileArchive, Heart, Info, Link2, MessageCircle, Mic, Music, Send, Share2, Star,
+Check, ClipboardPaste, Download, FileArchive, Heart, Info, Link2, MessageCircle, Mic, Music, Send, Share2, Star,
 StopCircle, Trash2, UploadCloud, X,
 } from "lucide-react";
 import { api } from "./api";
@@ -12,7 +12,7 @@ import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import {
 buildPackZip, downloadBlob, downloadUrl, fetchFile, fileToB64, formatBytes, loadImage,
-readPackZip, shareFiles, sniffAudioOk, sniffImageKind, useApp, whatsAppShareUrl, type Sticker,
+readPackZip, shareFiles, sniffAudioOk, sniffImageKind, useApp, usePasteFiles, whatsAppShareUrl, type Sticker,
 } from "./lib";
 import { AudioPlayer, CategoryIcon, EmptyState, ImporterApps, ReportButton, SkeletonGrid, StickerLightbox } from "./components";
 import { getSupabase, syncPackToCloud, type SyncStickerInput } from "./supabase";
@@ -56,6 +56,13 @@ export function AudioRecorder({ onRecorded }: { onRecorded: (blob: Blob) => void
       <Mic size={14} /> {t.recordAudio}
     </button>
   );
+}
+
+/** Playable preview for an audio file that is attached but not saved yet. */
+export function PendingAudio({ file }: { file: Blob }) {
+  const url = useMemo(() => URL.createObjectURL(file), [file]);
+  useEffect(() => () => URL.revokeObjectURL(url), [url]);
+  return <AudioPlayer url={url} durationSec={0} />;
 }
 
 /* -------------------------------- pack detail ------------------------------- */
@@ -175,17 +182,27 @@ export function PackDetailPage({ packId }: { packId: number }) {
     }
   };
 
-  /** Send one sticker's real WebP file via the share sheet (WhatsApp target). */
+  /** Send one sticker's real WebP file via the share sheet (WhatsApp target).
+   *  A linked audio clip travels as its own separate file next to the sticker. */
   const sendSticker = async (s: Sticker) => {
     if (!s.url) return;
     try {
       const file = await fetchFile(s.url, `${s.name || "sticker"}.webp`);
-      const outcome = await shareFiles([file], `${s.name} — StickerHub`);
+      const files = [file];
+      if (s.audio) {
+        const ext = s.audio.mimeType.includes("ogg") ? "ogg" : s.audio.mimeType.includes("webm") ? "webm" : "mp3";
+        files.push(await fetchFile(s.audio.url, `${s.name || "sticker"}-audio.${ext}`));
+      }
+      const outcome = await shareFiles(files, `${s.name} — StickerHub`);
       if (outcome === "shared") {
         dlStickerMut.mutate(s.id);
         toast(t.sharePackDone);
       } else if (outcome === "unsupported") {
         await downloadUrl(s.url, `${s.name || "sticker"}.webp`);
+        if (s.audio) {
+          const ext = s.audio.mimeType.includes("ogg") ? "ogg" : s.audio.mimeType.includes("webm") ? "webm" : "mp3";
+          await downloadUrl(s.audio.url, `${s.name || "sticker"}-audio.${ext}`);
+        }
         toast(t.shareUnsupported, "err");
       }
     } catch {
@@ -228,7 +245,7 @@ export function PackDetailPage({ packId }: { packId: number }) {
             </div>
             {pack.description && <p className="mt-2 text-sm leading-relaxed text-[#CBD5E1]">{pack.description}</p>}
             <p className="mt-2 text-sm font-bold text-[var(--dim)]">
-              {t.by} {pack.ownerName} <span className="text-[#7C5CFC]">@{pack.ownerUsername}</span> · {pack.stickerCount} {t.stickersCount}
+              {t.by} {pack.ownerName} <span className="text-[#8EB69B]">@{pack.ownerUsername}</span> · {pack.stickerCount} {t.stickersCount}
             </p>
             <div className="mt-3 flex gap-4 text-sm font-bold text-[var(--dim)]">
               <span className="flex items-center gap-1.5"><Download size={15} /> {pack.downloadCount} {t.downloads}</span>
@@ -317,7 +334,7 @@ export function PackDetailPage({ packId }: { packId: number }) {
               <button type="button" className="checker relative block aspect-square w-full" onClick={() => setLightbox(s)} aria-label={s.name || "sticker"}>
                 {s.url ? <img src={s.url} alt={s.name} loading="lazy" className="h-full w-full object-contain p-2" /> : <span className="flex h-full items-center justify-center text-4xl">🖼️</span>}
                 {s.kind === "animated" && <span className="absolute end-1.5 top-1.5 rounded-full bg-black/55 px-1.5 py-0.5 text-[10px] font-bold text-[#25D366]">GIF</span>}
-                {s.audio && <span className="absolute start-1.5 top-1.5 rounded-full bg-[#7C5CFC] px-1.5 py-0.5 text-[10px] font-bold text-white">♪</span>}
+                {s.audio && <span className="absolute start-1.5 top-1.5 rounded-full bg-[#35577D] px-1.5 py-0.5 text-[10px] font-bold text-white">♪</span>}
                 {s.emoji && <span className="absolute bottom-1.5 end-1.5 text-lg">{s.emoji}</span>}
               </button>
               <div className="px-2 py-1.5">
@@ -434,16 +451,45 @@ export function UploadPage() {
     return next;
   };
 
-  const addFiles = async (files: FileList | File[]) => {
+  const addFiles = async (files: FileList | File[], fromPaste = false) => {
     const list = Array.from(files);
     const zips = list.filter((f) => /\.zip$/i.test(f.name) || f.type === "application/zip");
-    const images = list.filter((f) => !zips.includes(f));
+    // Audio files (MP3/OGG/WebM) are not stickers: each one attaches, as a
+    // separate companion file, to a sticker that has no audio yet.
+    const audios = list.filter((f) => !zips.includes(f) && sniffAudioOk(f) && !f.type.startsWith("image/"));
+    const images = list.filter((f) => !zips.includes(f) && !audios.includes(f));
     if (images.length > 0) {
       const next = await buildItems(images, items.length);
       setItems((prev) => [...prev, ...next]);
     }
     for (const z of zips) await importZip(z);
+    if (audios.length > 0) {
+      const validAudios = audios.filter((a) => a.size <= maxAudio);
+      if (validAudios.length < audios.length) toast(t.fileTooBig, "err");
+      const targetIds = items
+        .filter((i) => !i.error && !i.audioFile)
+        .slice(0, validAudios.length)
+        .map((i) => i.id);
+      if (targetIds.length > 0) {
+        setItems((prev) =>
+          prev.map((x) => {
+            const k = targetIds.indexOf(x.id);
+            const a = k >= 0 ? validAudios[k] : undefined;
+            return a ? { ...x, audioFile: a, audioName: a.name || "audio.webm" } : x;
+          }),
+        );
+        toast(t.pastedAudio);
+      } else if (validAudios.length > 0) {
+        toast(t.pastedAudioOrphan, "err");
+      }
+    }
+    void fromPaste;
   };
+
+  // Ctrl+V: paste a copied sticker image (or an audio file for a sticker
+  // already added) straight into the upload zone — same validation and
+  // instant preview as picking or dropping the file.
+  usePasteFiles((files) => void addFiles(files, true));
 
   /** Import a whole pack ZIP (StickerHub export or any sticker app):
    *  stickers, names, emojis, pack name and cover are read automatically. */
@@ -647,6 +693,9 @@ export function UploadPage() {
           <UploadCloud size={34} className="mx-auto text-[#25D366]" />
           <p className="mt-2 text-sm font-extrabold">{t.dropHere}</p>
           <p className="mt-1 text-xs text-[var(--dim)]">{t.dropHint} · {t.maxStickersPerPack}: {maxCount}</p>
+          <p className="mx-auto mt-2.5 flex max-w-md items-center justify-center gap-1.5 rounded-full bg-[#25D366]/12 px-3.5 py-1.5 text-xs font-bold text-[#8EB69B]">
+            <ClipboardPaste size={14} className="shrink-0" /> {t.pasteHint}
+          </p>
           <button type="button" className="btn-primary mt-3 rounded-full px-5 py-2 text-sm" onClick={() => fileRef.current?.click()}>
             {t.addFiles}
           </button>
@@ -750,7 +799,7 @@ export function UploadPage() {
                           }}
                         />
                         {item.audioFile && (
-                          <span className="flex items-center gap-1 rounded-full bg-[#7C5CFC]/25 px-2 py-1 text-[11px] font-bold">
+                          <span className="flex items-center gap-1 rounded-full bg-[#35577D]/25 px-2 py-1 text-[11px] font-bold">
                             {item.audioName}
                             <button type="button" aria-label={t.removeAudioBtn} onClick={() => setItems((prev) => prev.map((x) => (x.id === item.id ? { ...x, audioFile: null, audioName: "" } : x)))}>
                               <X size={11} />
@@ -758,6 +807,11 @@ export function UploadPage() {
                           </span>
                         )}
                       </div>
+                      {item.audioFile && (
+                        <div className="mt-1.5">
+                          <PendingAudio file={item.audioFile} />
+                        </div>
+                      )}
                     </>
                   )}
                 </div>

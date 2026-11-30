@@ -11,7 +11,7 @@ import { api } from "./api";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import {
-  fileToB64, formatBytes, loadImage, sniffImageKind, useApp,
+  fileToB64, formatBytes, loadImage, sniffImageKind, useApp, usePasteFiles,
   type GallerySticker, type Sticker,
 } from "./lib";
 import { EmptyState, SkeletonGrid, StickerLightbox } from "./components";
@@ -78,7 +78,7 @@ function GalleryTile({
         </div>
         <p className="mt-0.5 line-clamp-1 text-[11px] font-bold text-[var(--dim)]">
           {t.galleryByMember} {sticker.ownerName}
-          {sticker.ownerUsername ? <span className="text-[#7C5CFC]"> @{sticker.ownerUsername}</span> : null}
+          {sticker.ownerUsername ? <span className="text-[#8EB69B]"> @{sticker.ownerUsername}</span> : null}
         </p>
         <button
           type="button"
@@ -138,6 +138,13 @@ function AddReadyStickerCard({ onAdded }: { onAdded: () => void }) {
     setError("");
   };
 
+  // Ctrl+V: paste a copied sticker image straight into the card — same
+  // type/size validation and instant preview as picking or dropping it.
+  usePasteFiles((files) => {
+    const f = files[0];
+    if (f) void pickFile(f);
+  });
+
   const toWebP512 = async (): Promise<{ dataBase64: string; mimeType: string; kind: "static" | "animated" }> => {
     if (!file) throw new Error("no file");
     // Animated WebP and already-WebP stickers are kept exactly as-is.
@@ -189,7 +196,7 @@ function AddReadyStickerCard({ onAdded }: { onAdded: () => void }) {
 
   return (
     <div className="glass overflow-hidden rounded-[2rem] border-[#25D366]/25">
-      <div className="bg-gradient-to-l from-[#25D366]/15 via-transparent to-[#7C5CFC]/15 p-5 md:p-6">
+      <div className="bg-gradient-to-l from-[#25D366]/15 via-transparent to-[#35577D]/15 p-5 md:p-6">
         <h2 className="flex items-center gap-2 text-lg font-black md:text-xl">
           <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#25D366] text-[#04150a]">
             <ImagePlus size={20} />
@@ -199,7 +206,7 @@ function AddReadyStickerCard({ onAdded }: { onAdded: () => void }) {
         <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[#CBD5E1]">{t.galleryAddReadyHint}</p>
         {user && (
           <p className="mt-1 text-xs font-bold text-[var(--dim)]">
-            {t.galleryByMember} {user.displayName} <span className="text-[#7C5CFC]">@{user.username}</span>
+            {t.galleryByMember} {user.displayName} <span className="text-[#8EB69B]">@{user.username}</span>
           </p>
         )}
 
@@ -236,6 +243,7 @@ function AddReadyStickerCard({ onAdded }: { onAdded: () => void }) {
                 <UploadCloud size={32} className="text-[#25D366]" />
                 <span className="text-sm font-extrabold">{t.galleryChooseFile}</span>
                 <span className="text-[11px] leading-relaxed text-[var(--dim)]">{t.galleryDragHint}</span>
+                <span className="flex items-center justify-center gap-1 text-[11px] font-bold text-[#8EB69B]">{t.pasteHintImages}</span>
               </button>
             )}
             <input
@@ -342,7 +350,7 @@ export function GalleryPage() {
   return (
     <div className="fade-up">
       {/* Header */}
-      <div className="relative overflow-hidden rounded-[2rem] px-5 py-7 md:px-8" style={{ background: "linear-gradient(135deg, rgba(37,211,102,0.22), rgba(21,28,47,0.6) 55%, rgba(124,92,252,0.22))" }}>
+      <div className="relative overflow-hidden rounded-[2rem] px-5 py-7 md:px-8" style={{ background: "linear-gradient(135deg, rgba(37,211,102,0.22), rgba(21,28,47,0.6) 55%, rgba(53,87,125,0.26))" }}>
         <span className="glass-soft inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold text-[#25D366]">
           <Images size={13} /> {t.gallery}
         </span>
@@ -354,7 +362,7 @@ export function GalleryPage() {
               <Images size={13} className="text-[#25D366]" /> {totals.stickers} {t.galleryStatsStickers}
             </span>
             <span className="glass-soft flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-black">
-              <Users size={13} className="text-[#7C5CFC]" /> {totals.members} {t.galleryStatsMembers}
+              <Users size={13} className="text-[#8EB69B]" /> {totals.members} {t.galleryStatsMembers}
             </span>
             <span className="glass-soft flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-black">
               <Download size={13} className="text-[#25D366]" /> {totals.downloads} {t.galleryStatsDownloads}

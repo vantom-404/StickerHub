@@ -24,23 +24,41 @@
   --font-sans: "Cairo", "Tajawal", "Segoe UI", Tahoma, system-ui, sans-serif;
 }
 
+/*
+ * Liquid Glass design system.
+ * Palettes (supplied by the user):
+ *  - Navy Mirage: #141E30 (deep navy) · #35577D (steel navy)
+ *  - Green gradient: #051F20 → #0B2B26 → #163832 → #235347 → #8EB69B (sage)
+ * Surfaces are translucent glass panes over a deep green→navy backdrop:
+ * backdrop blur + saturation, a bright top edge (inset highlight), a soft
+ * sage-tinted border and a deep drop shadow. One gutter scale everywhere:
+ * pages use px-4 / md:px-6 page gutters and p-5 / md:p-6 card padding.
+ */
 :root {
   color-scheme: dark;
-  --bg: #0b1020;
-  --surface: #151c2f;
-  --surface-2: #1b2440;
+  --bg: #051f20;
+  --surface: #163832;
+  --surface-2: #235347;
   --text: #f8fafc;
-  --dim: #94a3b8;
-  --border: rgba(148, 163, 184, 0.18);
+  --dim: #a8c3b2;
+  --border: rgba(142, 182, 155, 0.24);
   --accent: #25d366;
-  --accent-2: #7c5cfc;
+  --accent-2: #35577d;
+  --navy: #141e30;
+  --navy-2: #35577d;
+  --sage: #8eb69b;
   --danger: #f87171;
   --radius: 16px;
+  --gutter: 1rem;
   --space-surface: var(--surface);
   --space-surface-alt: var(--surface-2);
   --space-muted: var(--dim);
   --space-border: var(--border);
   --space-accent: var(--accent);
+}
+
+@media (min-width: 768px) {
+  :root { --gutter: 1.5rem; }
 }
 
 html {
@@ -49,34 +67,46 @@ html {
 
 body {
   background:
-    radial-gradient(900px 500px at 85% -10%, rgba(124, 92, 252, 0.22), transparent 60%),
-    radial-gradient(700px 420px at 8% 0%, rgba(37, 211, 102, 0.14), transparent 55%),
-    var(--bg);
+    radial-gradient(900px 520px at 85% -10%, rgba(53, 87, 125, 0.38), transparent 62%),
+    radial-gradient(760px 460px at 6% 4%, rgba(35, 83, 71, 0.5), transparent 58%),
+    radial-gradient(620px 500px at 50% 115%, rgba(20, 30, 48, 0.65), transparent 65%),
+    linear-gradient(165deg, #051f20 0%, #0b2b26 46%, #141e30 100%);
+  background-attachment: fixed;
   color: var(--text);
   min-height: 100vh;
 }
 
+/* Primary glass pane: translucent navy→green tint, blurred and saturated,
+   with a liquid top highlight and a sage-tinted rim. */
 .glass {
-  background: rgba(21, 28, 47, 0.72);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid var(--border);
+  background: linear-gradient(150deg, rgba(53, 87, 125, 0.26), rgba(22, 56, 50, 0.44) 55%, rgba(11, 43, 38, 0.52));
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  border: 1px solid rgba(142, 182, 155, 0.26);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.18),
+    0 18px 42px rgba(2, 10, 9, 0.42);
 }
 
+/* Softer glass for nested elements (chips, tiles, inputs). */
 .glass-soft {
-  background: rgba(27, 36, 64, 0.55);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  border: 1px solid var(--border);
+  background: linear-gradient(150deg, rgba(53, 87, 125, 0.18), rgba(35, 83, 71, 0.3));
+  backdrop-filter: blur(12px) saturate(150%);
+  -webkit-backdrop-filter: blur(12px) saturate(150%);
+  border: 1px solid rgba(142, 182, 155, 0.18);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 8px 22px rgba(2, 10, 9, 0.28);
 }
 
 .checker {
-  background-color: #10182e;
+  background-color: #0b2b26;
   background-image:
-    linear-gradient(45deg, rgba(148, 163, 184, 0.16) 25%, transparent 25%),
-    linear-gradient(-45deg, rgba(148, 163, 184, 0.16) 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, rgba(148, 163, 184, 0.16) 75%),
-    linear-gradient(-45deg, transparent 75%, rgba(148, 163, 184, 0.16) 75%);
+    linear-gradient(45deg, rgba(142, 182, 155, 0.14) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(142, 182, 155, 0.14) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(142, 182, 155, 0.14) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(142, 182, 155, 0.14) 75%);
   background-size: 16px 16px;
   background-position: 0 0, 0 8px, 8px -8px, -8px 0;
 }
@@ -85,24 +115,24 @@ body {
   background: linear-gradient(135deg, #25d366, #1eb85a);
   color: #04150a;
   font-weight: 800;
-  box-shadow: 0 8px 24px rgba(37, 211, 102, 0.28);
+  box-shadow: 0 8px 24px rgba(37, 211, 102, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.35);
   transition: transform 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
 }
-.btn-primary:hover { transform: translateY(-1px); box-shadow: 0 12px 28px rgba(37, 211, 102, 0.36); }
+.btn-primary:hover { transform: translateY(-1px); box-shadow: 0 12px 28px rgba(37, 211, 102, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.35); }
 .btn-primary:disabled { opacity: 0.5; transform: none; }
 
 .btn-accent {
-  background: linear-gradient(135deg, #7c5cfc, #6344e8);
+  background: linear-gradient(135deg, #35577d, #141e30);
   color: #fff;
   font-weight: 800;
-  box-shadow: 0 8px 24px rgba(124, 92, 252, 0.3);
+  box-shadow: 0 8px 24px rgba(53, 87, 125, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.22);
   transition: transform 0.15s ease, opacity 0.15s ease;
 }
 .btn-accent:hover { transform: translateY(-1px); }
 .btn-accent:disabled { opacity: 0.5; transform: none; }
 
 .card-hover { transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease; }
-.card-hover:hover { transform: translateY(-3px); border-color: rgba(37, 211, 102, 0.45); box-shadow: 0 16px 34px rgba(0, 0, 0, 0.35); }
+.card-hover:hover { transform: translateY(-3px); border-color: rgba(37, 211, 102, 0.45); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 20px 40px rgba(2, 10, 9, 0.5); }
 
 @keyframes floaty {
   0%, 100% { transform: translateY(0) rotate(var(--rot, 0deg)); }
@@ -115,7 +145,7 @@ body {
   100% { background-position: -200% 0; }
 }
 .skeleton {
-  background: linear-gradient(90deg, rgba(148,163,184,0.12) 25%, rgba(148,163,184,0.24) 50%, rgba(148,163,184,0.12) 75%);
+  background: linear-gradient(90deg, rgba(142,182,155,0.1) 25%, rgba(142,182,155,0.22) 50%, rgba(142,182,155,0.1) 75%);
   background-size: 200% 100%;
   animation: shimmer 1.4s infinite;
   border-radius: 12px;
@@ -134,7 +164,7 @@ body {
 .fade-up { animation: fade-up 0.3s ease both; }
 
 input[type="range"] { accent-color: var(--accent); }
-select option { background: #151c2f; color: #f8fafc; }
+select option { background: #163832; color: #f8fafc; }
 
 /* Phone tap targets: at least 32px tall. */
 @layer base {

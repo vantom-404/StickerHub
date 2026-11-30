@@ -55,7 +55,7 @@ function CloudPacksSection() {
 
   const title = (
     <span className="flex items-center gap-2">
-      <Cloud size={19} className="text-[#7C5CFC]" />
+      <Cloud size={19} className="text-[#8EB69B]" />
       {t.cloudPacksTitle}
     </span>
   );
@@ -155,7 +155,7 @@ export function HomePage() {
   return (
     <div className="fade-up">
       {/* Hero */}
-      <section className="relative overflow-hidden rounded-[2rem] px-5 py-8 md:px-10 md:py-12" style={{ background: "linear-gradient(135deg, rgba(124,92,252,0.28), rgba(21,28,47,0.6) 55%, rgba(37,211,102,0.16))" }}>
+      <section className="relative overflow-hidden rounded-[2rem] px-5 py-8 md:px-10 md:py-12" style={{ background: "linear-gradient(135deg, rgba(53,87,125,0.32), rgba(21,28,47,0.6) 55%, rgba(37,211,102,0.16))" }}>
         <div className="relative z-10 max-w-xl">
           <span className="glass-soft inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold text-[#25D366]">
             <Sparkles size={13} /> StickerHub
@@ -216,7 +216,7 @@ export function HomePage() {
                 key={s.id}
                 src={s.url ?? ""}
                 alt=""
-                className="floaty h-28 w-28 rounded-3xl border border-white/20 bg-[#0B1020]/60 object-contain p-2 shadow-2xl"
+                className="floaty h-28 w-28 rounded-3xl border border-white/20 bg-[#051F20]/60 object-contain p-2 shadow-2xl"
                 style={{ ["--rot" as string]: `${(i - 1) * 7}deg`, animationDelay: `${i * 0.7}s` }}
               />
             ))}
@@ -291,7 +291,7 @@ export function HomePage() {
           )}
           {data.topLiked.length > 0 && (
             <>
-              <SectionTitle title={<span className="flex items-center gap-2"><Heart size={19} className="text-[#7C5CFC]" />{t.topLikedTitle}</span>} />
+              <SectionTitle title={<span className="flex items-center gap-2"><Heart size={19} className="text-[#8EB69B]" />{t.topLikedTitle}</span>} />
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
                 {data.topLiked.map((p) => <PackCard key={p.id} pack={p} />)}
               </div>
@@ -446,7 +446,7 @@ export function CategoriesPage() {
           >
             <span
               className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl text-white"
-              style={{ background: `linear-gradient(135deg, ${i % 2 ? "#7C5CFC" : "#25D366"}, ${i % 2 ? "#6344e8" : "#159947"})` }}
+              style={{ background: `linear-gradient(135deg, ${i % 2 ? "#35577D" : "#25D366"}, ${i % 2 ? "#141E30" : "#159947"})` }}
             >
               <CategoryIcon icon={c.icon} size={26} />
             </span>

@@ -40,7 +40,7 @@ function Shell() {
     <div dir={dir} className="min-h-screen">
       {/* Top bar */}
       <header className="glass sticky top-0 z-50 pt-safe">
-        <div className="mx-auto flex max-w-6xl items-center gap-1 px-3 py-2.5">
+        <div className="mx-auto flex max-w-6xl items-center gap-1 px-4 py-2.5 md:px-6">
           <nav className="hidden flex-1 items-center gap-1 md:flex" aria-label="main">
             {navItems.map((item) => (
               <button
@@ -60,7 +60,7 @@ function Shell() {
                 type="button"
                 onClick={() => go({ name: "admin" })}
                 className={`flex items-center gap-1.5 rounded-full px-3.5 py-2 text-sm font-bold transition ${
-                  route.name === "admin" ? "bg-[#7C5CFC] text-white" : "text-[var(--dim)] hover:bg-white/5 hover:text-white"
+                  route.name === "admin" ? "bg-[#35577D] text-white" : "text-[var(--dim)] hover:bg-white/5 hover:text-white"
                 }`}
               >
                 <ShieldCheck size={18} /> {t.navAdmin}
@@ -76,7 +76,7 @@ function Shell() {
                 type="button"
                 aria-label={t.navAdmin}
                 onClick={() => go({ name: "admin" })}
-                className={`flex h-9 w-9 items-center justify-center rounded-full md:hidden ${route.name === "admin" ? "bg-[#7C5CFC] text-white" : "glass-soft"}`}
+                className={`flex h-9 w-9 items-center justify-center rounded-full md:hidden ${route.name === "admin" ? "bg-[#35577D] text-white" : "glass-soft"}`}
               >
                 <ShieldCheck size={17} />
               </button>
@@ -93,7 +93,7 @@ function Shell() {
               {user?.avatarUrl ? (
                 <img src={user.avatarUrl} alt="" className="h-9 w-9 rounded-full border border-[#25D366]/50 object-cover" />
               ) : (
-                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-[#7C5CFC] to-[#25D366] text-sm font-black text-white">
+                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-[#35577D] to-[#25D366] text-sm font-black text-white">
                   {(user?.displayName ?? "?").slice(0, 1)}
                 </span>
               )}
@@ -102,7 +102,7 @@ function Shell() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-3 pb-28 pt-5 md:px-4 md:pb-12">
+      <main className="mx-auto max-w-6xl px-4 pb-28 pt-5 md:px-6 md:pb-12">
         {route.name === "home" && <HomePage />}
         {route.name === "explore" && (
           <ExplorePage

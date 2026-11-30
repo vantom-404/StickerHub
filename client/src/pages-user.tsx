@@ -154,7 +154,7 @@ function SupabaseCard() {
   return (
     <div className="glass mt-6 rounded-[2rem] p-6">
       <h2 className="flex items-center gap-2 text-lg font-black">
-        <Cloud size={19} className="text-[#7C5CFC]" /> {t.cloudTitle}
+        <Cloud size={19} className="text-[#8EB69B]" /> {t.cloudTitle}
       </h2>
 
       {config === undefined && <div className="skeleton mt-4 h-10 w-full" />}
@@ -211,9 +211,9 @@ function SupabaseCard() {
         <div className="mt-4 space-y-4">
           <div className="flex flex-wrap items-center gap-3">
             {profile?.avatarUrl ? (
-              <img src={profile.avatarUrl} alt="" className="h-11 w-11 rounded-full border border-[#7C5CFC]/50 object-cover" />
+              <img src={profile.avatarUrl} alt="" className="h-11 w-11 rounded-full border border-[#8EB69B]/50 object-cover" />
             ) : (
-              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-gradient-to-br from-[#7C5CFC] to-[#25D366] font-black text-white">
+              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-gradient-to-br from-[#35577D] to-[#25D366] font-black text-white">
                 {(profile?.displayName ?? user.email ?? "?").slice(0, 1)}
               </span>
             )}
@@ -330,13 +330,13 @@ export function ProfilePage() {
           {user?.avatarUrl ? (
             <img src={user.avatarUrl} alt={user.displayName} className="h-24 w-24 rounded-full border-2 border-[#25D366]/50 object-cover" />
           ) : (
-            <span className="flex h-24 w-24 items-center justify-center rounded-full bg-gradient-to-br from-[#7C5CFC] to-[#25D366] text-4xl font-black text-white">
+            <span className="flex h-24 w-24 items-center justify-center rounded-full bg-gradient-to-br from-[#35577D] to-[#25D366] text-4xl font-black text-white">
               {(user?.displayName ?? "?").slice(0, 1)}
             </span>
           )}
           <div className="min-w-0 flex-1">
             <h1 className="text-2xl font-black">{user?.displayName}</h1>
-            <p className="font-bold text-[#7C5CFC]">@{user?.username}</p>
+            <p className="font-bold text-[#8EB69B]">@{user?.username}</p>
             {user?.bio && <p className="mt-1 text-sm text-[var(--dim)]">{user.bio}</p>}
             {statsQ.data && (
               <div className="mt-3 flex flex-wrap justify-center gap-2 sm:justify-start">
@@ -510,7 +510,7 @@ export function AdminPage() {
 
       {/* Storage / free-tier usage */}
       <div className="glass mt-4 rounded-3xl p-5">
-        <h2 className="flex items-center gap-2 text-base font-black"><HardDrive size={17} className="text-[#7C5CFC]" /> {t.adminSettings} — Storage</h2>
+        <h2 className="flex items-center gap-2 text-base font-black"><HardDrive size={17} className="text-[#8EB69B]" /> {t.adminSettings} — Storage</h2>
         <div className="mt-3 flex items-center gap-3">
           <div className="h-3 flex-1 overflow-hidden rounded-full bg-white/10">
             <div className={`h-full rounded-full ${storagePct >= 80 ? "bg-[#dc2626]" : "bg-[#25D366]"}`} style={{ width: `${Math.max(2, storagePct)}%` }} />
@@ -566,7 +566,7 @@ export function AdminPage() {
           <div className="mt-3 space-y-2">
             {d.users.map((u) => (
               <div key={u.id} className="glass-soft flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm">
-                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-[#7C5CFC] to-[#25D366] font-black text-white">{u.displayName.slice(0, 1)}</span>
+                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-[#35577D] to-[#25D366] font-black text-white">{u.displayName.slice(0, 1)}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-bold">{u.displayName}</span>
                   <span className="block text-xs text-[var(--dim)]">@{u.username}</span>

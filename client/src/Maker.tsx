@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, Download, Eraser, Eye,
+ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, ClipboardPaste, Download, Eraser, Eye,
 ImagePlus, Layers, Redo2, Save, Send, Sparkles, Trash2, Undo2, Wand2, X,
 } from "lucide-react";
 import { api } from "./api";
@@ -13,7 +13,7 @@ import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import {
 buildPackZip, canvasToWebPBlob, chromaRemove, defaultStyle, downloadBlob,
-fileToB64, formatBytes, loadImage, renderSticker, shareFiles, trimCanvas, useApp,
+fileToB64, formatBytes, loadImage, renderSticker, shareFiles, trimCanvas, useApp, usePasteFiles,
 type StickerStyle, type TextLayer,
 } from "./lib";
 import { ImporterApps } from "./components";
@@ -152,6 +152,10 @@ export function MakerPage() {
     setItems((prev) => [...prev, ...created]);
     if (created[0] && !selectedId) setSelectedId(created[0].id);
   };
+
+  // Ctrl+V on the upload step: a copied image pastes straight into the
+  // maker, through the same type check and instant preview as picked files.
+  usePasteFiles((files) => void addFiles(files), step === 1);
 
   /* ------------------------------ bg removal ------------------------------ */
 
@@ -386,7 +390,7 @@ export function MakerPage() {
   return (
     <div className="fade-up mx-auto max-w-4xl">
       <h1 className="flex items-center gap-2 text-2xl font-black md:text-3xl">
-        <Wand2 className="text-[#7C5CFC]" /> {t.makerTitle}
+        <Wand2 className="text-[#8EB69B]" /> {t.makerTitle}
       </h1>
       <p className="mt-1 text-sm text-[var(--dim)]">{t.makerSubtitle}</p>
 
@@ -414,7 +418,7 @@ export function MakerPage() {
           })}
         </div>
         <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/10">
-          <div className="h-full rounded-full bg-gradient-to-l from-[#25D366] to-[#7C5CFC] transition-[width]" style={{ width: `${(step / 5) * 100}%` }} />
+          <div className="h-full rounded-full bg-gradient-to-l from-[#25D366] to-[#35577D] transition-[width]" style={{ width: `${(step / 5) * 100}%` }} />
         </div>
       </div>
 
@@ -429,6 +433,9 @@ export function MakerPage() {
             <ImagePlus size={34} className="mx-auto text-[#25D366]" />
             <p className="mt-2 text-sm font-extrabold">{t.dropHere}</p>
             <p className="mt-1 text-xs text-[var(--dim)]">{t.makerDropHint.replace("{max}", String(maxCount))}</p>
+            <p className="mx-auto mt-2.5 flex max-w-md items-center justify-center gap-1.5 rounded-full bg-[#25D366]/12 px-3.5 py-1.5 text-xs font-bold text-[#8EB69B]">
+              <ClipboardPaste size={14} className="shrink-0" /> {t.pasteHintImages}
+            </p>
             <button type="button" className="btn-primary mt-3 rounded-full px-5 py-2 text-sm" onClick={() => fileRef.current?.click()}>
               {t.addFiles}
             </button>
@@ -496,7 +503,7 @@ export function MakerPage() {
                   <p className="line-clamp-1 text-xs font-bold">{it.name}</p>
                   {it.status === "error" && <p className="mt-0.5 text-[11px] font-bold text-[#f87171]">{it.error || t.bgFailed}</p>}
                   <div className="mt-1.5 flex flex-wrap gap-1">
-                    <button type="button" className="rounded-full bg-[#7C5CFC]/30 px-2 py-1 text-[11px] font-bold" disabled={it.status === "processing"} onClick={() => void processItem(it, "ai")}>
+                    <button type="button" className="rounded-full bg-[#35577D]/30 px-2 py-1 text-[11px] font-bold" disabled={it.status === "processing"} onClick={() => void processItem(it, "ai")}>
                       AI
                     </button>
                     <button type="button" className="glass-soft rounded-full px-2 py-1 text-[11px] font-bold" disabled={it.status === "processing"} onClick={() => void processItem(it, "chroma")}>

@@ -149,7 +149,7 @@ export function PackCard({ pack }: { pack: Pack }) {
           )}
           <div className="absolute end-2 top-2 flex flex-col gap-1">
             {pack.isFeatured && (
-              <span className="flex items-center gap-1 rounded-full bg-[#7C5CFC] px-2 py-0.5 text-[11px] font-bold text-white">
+              <span className="flex items-center gap-1 rounded-full bg-[#35577D] px-2 py-0.5 text-[11px] font-bold text-white">
                 <Star size={11} /> {t.featuredBadge}
               </span>
             )}
@@ -165,7 +165,7 @@ export function PackCard({ pack }: { pack: Pack }) {
           {pack.previewUrls.length > 1 && (
             <div className="absolute bottom-2 start-2 flex gap-1">
               {pack.previewUrls.slice(1, 4).map((u, i) => (
-                <img key={i} src={u} alt="" loading="lazy" className="h-9 w-9 rounded-lg border border-white/25 bg-[#0B1020]/70 object-contain p-0.5" />
+                <img key={i} src={u} alt="" loading="lazy" className="h-9 w-9 rounded-lg border border-white/25 bg-[#051F20]/70 object-contain p-0.5" />
               ))}
             </div>
           )}
@@ -234,7 +234,7 @@ export function StickerTile({
           <span className="absolute end-1.5 top-1.5 rounded-full bg-black/55 px-1.5 py-0.5 text-[10px] font-bold text-[#25D366]">GIF</span>
         )}
         {sticker.audio && (
-          <span className="absolute start-1.5 top-1.5 flex items-center gap-0.5 rounded-full bg-[#7C5CFC] px-1.5 py-0.5 text-[10px] font-bold text-white">
+          <span className="absolute start-1.5 top-1.5 flex items-center gap-0.5 rounded-full bg-[#35577D] px-1.5 py-0.5 text-[10px] font-bold text-white">
             <Volume2 size={10} />
           </span>
         )}

@@ -1,7 +1,7 @@
 // Shared client state: language/direction, toasts, confirm dialog, and helpers
 // (file validation by magic bytes, canvas sticker processing, ZIP export).
 
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, type ApiResponse } from "./api";
 import { dicts, type Dict, type Lang } from "./i18n";
 
@@ -206,6 +206,31 @@ export async function sniffImageKind(file: Blob): Promise<{ ok: boolean; kind: "
     return { ok: true, kind: animated ? "animated" : "static", mime: "image/webp" };
   }
   return { ok: false, kind: "static", mime: file.type };
+}
+
+/**
+ * Clipboard paste (Ctrl+V) for upload zones: while `enabled`, any paste that
+ * carries files (a copied image, sticker or audio file) is routed to
+ * `onFiles` instead of being lost. Pastes of plain text are untouched, and
+ * the files go through the exact same validation/preview path as files
+ * picked or dropped, because callers pass them to the same add-files handler.
+ */
+export function usePasteFiles(onFiles: (files: File[]) => void, enabled = true) {
+  const ref = useRef(onFiles);
+  ref.current = onFiles;
+  useEffect(() => {
+    if (!enabled) return;
+    const handler = (e: ClipboardEvent) => {
+      const dt = e.clipboardData;
+      if (!dt) return;
+      const files = Array.from(dt.files ?? []);
+      if (files.length === 0) return;
+      e.preventDefault();
+      ref.current(files);
+    };
+    document.addEventListener("paste", handler);
+    return () => document.removeEventListener("paste", handler);
+  }, [enabled]);
 }
 
 export function sniffAudioOk(file: File): boolean {
