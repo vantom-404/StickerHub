@@ -69,14 +69,18 @@ export async function uploadFile(
 }
 
 /** Read app settings via the service client (the table has no public
- *  access; service-role only). Falls back to the defaults when the table
- *  is absent — reading defaults works regardless of the migration. */
+ *  access; service-role only). Falls back to the defaults whenever the
+ *  read fails for any reason — missing table, missing service-role secret,
+ *  or a transient error. The defaults are the same values seeded by
+ *  deploy/supabase-app-settings.sql, so a settings read must never break
+ *  the whole site (getBootstrap, addSticker, attachAudio all depend on
+ *  it). Admin writes (saveSettings) stay strict and fail loudly instead. */
 export async function getSettings(service: SupabaseClient): Promise<AppSettings> {
   try {
     const { data, error } = await service.from("app_settings").select("key, value");
     if (error) {
-      if (isMissingTableError(error)) return { ...DEFAULT_SETTINGS };
-      throw new Error(error.message || "تعذّر قراءة الإعدادات");
+      console.error("[stickerhub] getSettings fell back to defaults:", error.message);
+      return { ...DEFAULT_SETTINGS };
     }
     const map = new Map<string, string>((data ?? []).map((r) => [r.key as string, r.value as string]));
     return {
@@ -85,8 +89,11 @@ export async function getSettings(service: SupabaseClient): Promise<AppSettings>
       maxAudioBytes: Number(map.get("max_audio_bytes") ?? "5242880") || 5242880,
     };
   } catch (e) {
-    if (isMissingTableError(e as { code?: string; message?: string })) return { ...DEFAULT_SETTINGS };
-    throw e;
+    console.error(
+      "[stickerhub] getSettings fell back to defaults:",
+      e instanceof Error ? e.message : String(e),
+    );
+    return { ...DEFAULT_SETTINGS };
   }
 }
 

@@ -119,9 +119,17 @@ async function handlePresign(request: Request, env: Env): Promise<Response> {
   const bucket = "sticker-images";
   const ext = extForMime(contentType, isAudio ? "mp3" : "webp");
   const key = `${user.id}/${Date.now()}-${randomSuffix()}.${ext}`;
+  // Prefer the service client (bypasses RLS), but fall back to the caller's
+  // own JWT: the Storage policies allow authenticated users to upload into
+  // their own folder, so presign keeps working when the service-role secret
+  // is not set yet (admin actions are the only part that then stays down).
   const { data, error } = await clients.service.storage.from(bucket).createSignedUploadUrl(key);
   if (error || !data) {
-    return json({ error: error?.message ?? "تعذّر إنشاء رابط الرفع" }, 500);
+    const fallback = await clients.anon.storage.from(bucket).createSignedUploadUrl(key);
+    if (fallback.error || !fallback.data) {
+      return json({ error: error?.message ?? fallback.error?.message ?? "تعذّر إنشاء رابط الرفع" }, 500);
+    }
+    return json({ key, uploadUrl: fallback.data.signedUrl, bucket });
   }
   return json({ key, uploadUrl: data.signedUrl, bucket });
 }
