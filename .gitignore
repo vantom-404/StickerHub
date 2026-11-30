@@ -2,15 +2,18 @@
 node_modules/
 
 # build output
+dist/
 client/dist/
 client/dist-cvm/
 server/dist/
+.wrangler/
 *.tsbuildinfo
 
 # environment and secrets
 .env
 .env.local
 .env.*.local
+.dev.vars
 
 # local data (never commit)
 app.db

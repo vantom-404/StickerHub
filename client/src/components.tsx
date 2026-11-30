@@ -7,14 +7,12 @@ Cat, Download, Flag, Gamepad2, Heart, Laugh, MessageCircle, MoonStar, Music,
 PartyPopper, Pause, Play, Send, Smile, Sparkles, Star, Volume2,
 } from "lucide-react";
 import { api } from "./api";
-import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
-import type { Actions } from "../../server/src/actions";
+import { FIELDS } from "./fields";
 import {
 IMPORTER_APPS, downloadUrl, fetchFile, isAndroidDevice, isIOSDevice, shareFiles,
 useApp, type Pack, type Sticker,
 } from "./lib";
 
-const FIELDS = actionFields<typeof Actions>();
 
 export function CategoryIcon({ icon, size = 20 }: { icon: string; size?: number }) {
   const props = { size, strokeWidth: 2.2 };

@@ -1,12 +1,11 @@
 // Supabase cloud layer — connection, Auth, tables and Storage.
 //
-// Connection data comes ONLY from environment variables:
+// Connection data comes ONLY from build-time environment variables:
 //   VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY
-// (build-time `import.meta.env`, or the same values exposed by the
-// getCloudConfig server action from the server's environment).
-// No project URL or key is hard-coded here. When the variables are absent,
-// every helper resolves to null / empty results and the app keeps working
-// on its local backend — the UI shows a clear "not configured" notice.
+// (`import.meta.env`). No project URL or key is hard-coded here. When the
+// variables are absent, every helper resolves to null / empty results and
+// the app keeps working on its local backend — the UI shows a clear
+// "not configured" notice.
 //
 // Data model (see deploy/supabase-schema.sql): profiles, sticker_packs,
 // stickers, favorites, downloads. Files live in the Storage buckets
@@ -16,7 +15,6 @@
 
 import { useEffect, useState } from "react";
 import { createClient, type Session, type SupabaseClient } from "@supabase/supabase-js";
-import { api } from "./api";
 
 export interface CloudConfig {
   url: string;
@@ -33,23 +31,10 @@ function envConfig(): CloudConfig | null {
   return url && key ? { url, publishableKey: key } : null;
 }
 
-/** Resolve the Supabase config from env vars (client build env first, then
- *  the server action that reads the server's environment). Null = not set. */
+/** Resolve the Supabase config from build-time env vars only. Null = not set. */
 export function loadCloudConfig(): Promise<CloudConfig | null> {
   if (!configPromise) {
-    configPromise = (async () => {
-      const fromEnv = envConfig();
-      if (fromEnv) return fromEnv;
-      try {
-        const res = await api.getCloudConfig({});
-        if (res.supabaseUrl && res.supabasePublishableKey) {
-          return { url: res.supabaseUrl, publishableKey: res.supabasePublishableKey };
-        }
-      } catch {
-        // Server unreachable or action missing: treat as not configured.
-      }
-      return null;
-    })();
+    configPromise = Promise.resolve(envConfig());
   }
   return configPromise;
 }

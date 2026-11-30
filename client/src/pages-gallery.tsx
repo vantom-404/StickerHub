@@ -8,15 +8,13 @@ import {
   Download, Heart, ImagePlus, Images, Search, Sparkles, UploadCloud, Users, X,
 } from "lucide-react";
 import { api } from "./api";
-import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
-import type { Actions } from "../../server/src/actions";
+import { FIELDS } from "./fields";
 import {
   fileToB64, formatBytes, loadImage, sniffImageKind, useApp, usePasteFiles,
   type GallerySticker, type Sticker,
 } from "./lib";
 import { EmptyState, SkeletonGrid, StickerLightbox } from "./components";
 
-const FIELDS = actionFields<typeof Actions>();
 
 const QUICK_EMOJIS = ["😀", "😂", "❤️", "🔥", "👍", "🎉", "😍", "🤣", "😎", "🙏", "💯", "✨"];
 

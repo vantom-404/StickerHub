@@ -1,0 +1,379 @@
+// Worker API tests — run against a local `wrangler dev` server backed by
+// the mocked Supabase layer (worker/test/mock-supabase.mjs).
+// Run via: npm run test:worker   (starts mock + wrangler dev, runs this file)
+// Or directly with WORKER_URL set: node --test worker/test/actions.test.mjs
+//
+// Seed (mock): pack 1 = published (owner), pack 2 = draft (owner),
+// pack 3 = published (other). Sticker 1,2 in pack 1 (audio on sticker 1),
+// sticker 3 in pack 2, sticker 4 in pack 3. Categories: 1, 2.
+
+import test from "node:test";
+import assert from "node:assert/strict";
+
+const WORKER_URL = process.env.WORKER_URL ?? "http://127.0.0.1:8787";
+const OWNER = "test-token-owner";
+const ADMIN = "test-token-admin";
+const OTHER = "test-token-other";
+const INVALID = "test-token-invalid";
+
+const PACK_PUBLISHED = 1;
+const PACK_DRAFT = 2;
+const PACK_OTHER = 3;
+const STICKER_1 = 1;
+const STICKER_2 = 2;
+const STICKER_OTHER = 4;
+
+// "tiny-image-bytes" / "tiny-audio-bytes" as base64 (well under size limits).
+const IMG_B64 = "dGlueS1pbWFnZS1ieXRlcw==";
+const AUDIO_B64 = "dGlueS1hdWRpby1ieXRlcw==";
+
+async function call(action, args = {}, token) {
+  const headers = { "content-type": "application/json" };
+  if (token) headers.authorization = `Bearer ${token}`;
+  const res = await fetch(`${WORKER_URL}/api/${action}`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ action, args }),
+  });
+  const body = await res.json().catch(() => null);
+  return { status: res.status, body };
+}
+
+function expectError(t, message) {
+  t.assert.equal(typeof message, "string");
+  t.assert.ok(message.length > 0);
+}
+
+/* (1) public read of published packs without login */
+test("(1) public reads work anonymously", async (t) => {
+  const boot = await call("getBootstrap", {});
+  t.assert.equal(boot.status, 200);
+  t.assert.equal(boot.body.user, null);
+  t.assert.equal(boot.body.categories.length, 2);
+  t.assert.deepEqual(boot.body.settings, {
+    maxStickersPerPack: 30,
+    maxStickerBytes: 2097152,
+    maxAudioBytes: 5242880,
+  });
+
+  const list = await call("listPacks", {});
+  t.assert.equal(list.status, 200);
+  const ids = list.body.packs.map((p) => p.id);
+  t.assert.ok(ids.includes(PACK_PUBLISHED));
+  t.assert.ok(ids.includes(PACK_OTHER));
+  t.assert.ok(!ids.includes(PACK_DRAFT));
+
+  const home = await call("getHome", {});
+  t.assert.equal(home.status, 200);
+  t.assert.equal(home.body.totals.packs, 2);
+  t.assert.equal(home.body.latest.length, 2);
+
+  const pack = await call("getPack", { packId: PACK_PUBLISHED });
+  t.assert.equal(pack.status, 200);
+  t.assert.equal(pack.body.pack.id, PACK_PUBLISHED);
+  t.assert.equal(pack.body.stickers.length, 2);
+  t.assert.equal(pack.body.isOwner, false);
+  t.assert.equal(pack.body.stickers[0].audio?.mimeType, "audio/ogg");
+});
+
+/* (2) owner-only edit/delete */
+test("(2) owner-only edit/delete: owner succeeds, non-owner blocked", async (t) => {
+  const created = await call("createPack", { name: "Owner Test Pack", publish: "draft" }, OWNER);
+  t.assert.equal(created.status, 200);
+  const packId = created.body.packId;
+  t.assert.equal(typeof packId, "number");
+
+  const updOther = await call("updatePack", { packId, name: "Hacked" }, OTHER);
+  t.assert.equal(updOther.status, 403);
+  expectError(t, updOther.body.error);
+
+  const delOther = await call("deletePack", { packId }, OTHER);
+  t.assert.equal(delOther.status, 403);
+
+  const updOwner = await call("updatePack", { packId, name: "Owner Test Pack 2" }, OWNER);
+  t.assert.equal(updOwner.status, 200);
+  t.assert.deepEqual(updOwner.body, { ok: true });
+
+  const delOwner = await call("deletePack", { packId }, OWNER);
+  t.assert.equal(delOwner.status, 200);
+
+  const gone = await call("getPack", { packId }, OWNER);
+  t.assert.equal(gone.status, 400);
+  t.assert.equal(gone.body.error, "الحزمة غير موجودة");
+});
+
+/* (3) non-owner cannot read a draft pack via getPack */
+test("(3) draft pack is invisible to non-owners", async (t) => {
+  const anon = await call("getPack", { packId: PACK_DRAFT });
+  t.assert.equal(anon.status, 400);
+  t.assert.equal(anon.body.error, "الحزمة غير منشورة بعد");
+
+  const other = await call("getPack", { packId: PACK_DRAFT }, OTHER);
+  t.assert.equal(other.status, 400);
+  t.assert.equal(other.body.error, "الحزمة غير منشورة بعد");
+
+  const owner = await call("getPack", { packId: PACK_DRAFT }, OWNER);
+  t.assert.equal(owner.status, 200);
+  t.assert.equal(owner.body.isOwner, true);
+
+  const missing = await call("getPack", { packId: 99999 }, OWNER);
+  t.assert.equal(missing.status, 400);
+  t.assert.equal(missing.body.error, "الحزمة غير موجودة");
+});
+
+/* (4) admin actions blocked for non-admins */
+test("(4) admin actions blocked for non-admins", async (t) => {
+  for (const [action, args] of [
+    ["adminGetDashboard", {}],
+    ["adminReviewPack", { packId: PACK_DRAFT, action: "publish" }],
+    ["adminResolveReport", { reportId: 1, status: "resolved" }],
+    ["adminSaveCategory", { nameAr: "x", nameEn: "y" }],
+    ["adminDeleteCategory", { id: 1 }],
+    ["adminUpdateSettings", { maxStickersPerPack: 10, maxStickerBytes: 1000000, maxAudioBytes: 1000000 }],
+  ]) {
+    const asMember = await call(action, args, OWNER);
+    t.assert.equal(asMember.status, 403, `${action} as member should be 403`);
+    const anon = await call(action, args);
+    t.assert.equal(anon.status, 401, `${action} anonymous should be 401`);
+  }
+
+  const dash = await call("adminGetDashboard", {}, ADMIN);
+  t.assert.equal(dash.status, 200);
+  t.assert.equal(dash.body.stats.users, 3);
+  t.assert.equal(typeof dash.body.users[0].id, "string");
+  t.assert.ok(Array.isArray(dash.body.pendingPacks));
+});
+
+/* (5) auth-required actions rejected without a token */
+test("(5) auth-required actions rejected without a token", async (t) => {
+  for (const [action, args] of [
+    ["createPack", { name: "x" }],
+    ["updateProfile", { displayName: "x", username: "xx" }],
+    ["toggleFavorite", { packId: PACK_PUBLISHED }],
+    ["reportContent", { packId: PACK_PUBLISHED, reason: "spam content" }],
+    ["getProfileStats", {}],
+    ["updateSticker", { stickerId: STICKER_1, name: "x" }],
+    ["addSticker", { packId: PACK_PUBLISHED, dataBase64: IMG_B64, mimeType: "image/webp" }],
+  ]) {
+    const r = await call(action, args);
+    t.assert.equal(r.status, 401, `${action} anonymous should be 401`);
+    const bad = await call(action, args, INVALID);
+    t.assert.equal(bad.status, 401, `${action} with invalid token should be 401`);
+  }
+});
+
+/* (6) toggleFavorite / toggleLike validation */
+test("(6) toggle validation: both-null and both-set rejected", async (t) => {
+  for (const action of ["toggleFavorite", "toggleLike"]) {
+    const neither = await call(action, {}, OWNER);
+    t.assert.equal(neither.status, 400, `${action} both-null`);
+    t.assert.equal(neither.body.error, "حدد حزمة أو ملصقاً");
+    const both = await call(action, { packId: PACK_PUBLISHED, stickerId: STICKER_1 }, OWNER);
+    t.assert.equal(both.status, 400, `${action} both-set`);
+    t.assert.equal(both.body.error, "حدد حزمة أو ملصقاً واحداً فقط");
+  }
+
+  const favOn = await call("toggleFavorite", { packId: PACK_PUBLISHED }, OWNER);
+  t.assert.equal(favOn.status, 200);
+  t.assert.equal(favOn.body.isFavorite, true);
+  const favOff = await call("toggleFavorite", { packId: PACK_PUBLISHED }, OWNER);
+  t.assert.equal(favOff.body.isFavorite, false);
+
+  const likeOn = await call("toggleLike", { packId: PACK_PUBLISHED }, OWNER);
+  t.assert.equal(likeOn.status, 200);
+  t.assert.equal(likeOn.body.liked, true);
+  t.assert.equal(likeOn.body.likeCount, 3); // seed 2 + 1
+  const likeOff = await call("toggleLike", { packId: PACK_PUBLISHED }, OWNER);
+  t.assert.equal(likeOff.body.liked, false);
+  t.assert.equal(likeOff.body.likeCount, 2);
+});
+
+/* (7) getPackExport blocked for drafts to non-owners */
+test("(7) getPackExport restricted like getPack", async (t) => {
+  const pub = await call("getPackExport", { packId: PACK_PUBLISHED });
+  t.assert.equal(pub.status, 200);
+  t.assert.equal(pub.body.packName, "Published Pack");
+  t.assert.equal(pub.body.publisher, "Owner User");
+  t.assert.equal(pub.body.files.length, 2);
+  t.assert.equal(pub.body.files[0].name, "01.webp");
+  t.assert.equal(pub.body.files[0].audio?.fileName, "audio_01.ogg");
+  t.assert.equal(pub.body.tray?.mimeType, "image/webp");
+
+  const draftOther = await call("getPackExport", { packId: PACK_DRAFT }, OTHER);
+  t.assert.equal(draftOther.status, 400);
+  t.assert.equal(draftOther.body.error, "الحزمة غير منشورة بعد");
+
+  const draftOwner = await call("getPackExport", { packId: PACK_DRAFT }, OWNER);
+  t.assert.equal(draftOwner.status, 200);
+  t.assert.equal(draftOwner.body.files.length, 1);
+});
+
+/* (8) previously-unauthenticated actions now enforce ownership */
+test("(8) update/delete/reorder/audio blocked for non-owners", async (t) => {
+  const updOther = await call("updateSticker", { stickerId: STICKER_1, name: "Hacked" }, OTHER);
+  t.assert.equal(updOther.status, 403);
+
+  const updOwner = await call("updateSticker", { stickerId: STICKER_1, name: "Sticker One Renamed" }, OWNER);
+  t.assert.equal(updOwner.status, 200);
+  await call("updateSticker", { stickerId: STICKER_1, name: "Sticker One" }, OWNER);
+
+  const delOther = await call("deleteSticker", { stickerId: STICKER_OTHER }, OWNER);
+  t.assert.equal(delOther.status, 403); // OWNER does not own pack 3
+
+  const reOther = await call("reorderStickers", { packId: PACK_PUBLISHED, orderedIds: [STICKER_2, STICKER_1] }, OTHER);
+  t.assert.equal(reOther.status, 403);
+
+  const reBad = await call("reorderStickers", { packId: PACK_PUBLISHED, orderedIds: [STICKER_OTHER] }, OWNER);
+  t.assert.equal(reBad.status, 400);
+  t.assert.equal(reBad.body.error, "بعض الملصقات لا تنتمي إلى هذه الحزمة");
+
+  const reOwner = await call("reorderStickers", { packId: PACK_PUBLISHED, orderedIds: [STICKER_2, STICKER_1] }, OWNER);
+  t.assert.equal(reOwner.status, 200);
+  const after = await call("getPack", { packId: PACK_PUBLISHED }, OWNER);
+  t.assert.deepEqual(after.body.stickers.map((s) => s.id), [STICKER_2, STICKER_1]);
+  await call("reorderStickers", { packId: PACK_PUBLISHED, orderedIds: [STICKER_1, STICKER_2] }, OWNER);
+
+  const attOther = await call("attachAudio", { stickerId: STICKER_1, dataBase64: AUDIO_B64, mimeType: "audio/ogg" }, OTHER);
+  t.assert.equal(attOther.status, 403);
+
+  const remOther = await call("removeAudio", { stickerId: STICKER_1 }, OTHER);
+  t.assert.equal(remOther.status, 403);
+
+  const attOwner = await call("attachAudio", { stickerId: STICKER_1, dataBase64: AUDIO_B64, mimeType: "audio/ogg", durationSec: 2 }, OWNER);
+  t.assert.equal(attOwner.status, 200);
+  const withAudio = await call("getPack", { packId: PACK_PUBLISHED }, OWNER);
+  t.assert.ok(withAudio.body.stickers.find((s) => s.id === STICKER_1)?.audio);
+
+  const remOwner = await call("removeAudio", { stickerId: STICKER_1 }, OWNER);
+  t.assert.equal(remOwner.status, 200);
+  const noAudio = await call("getPack", { packId: PACK_PUBLISHED }, OWNER);
+  t.assert.equal(noAudio.body.stickers.find((s) => s.id === STICKER_1)?.audio, null);
+});
+
+/* (9) recordDownload works anonymously */
+test("(9) anonymous downloads recorded with counters", async (t) => {
+  const before = await call("getPack", { packId: PACK_PUBLISHED });
+  const dlBefore = before.body.pack.downloadCount;
+  const stBefore = before.body.stickers.find((s) => s.id === STICKER_1).downloadCount;
+
+  const r1 = await call("recordDownload", { packId: PACK_PUBLISHED });
+  t.assert.equal(r1.status, 200);
+  t.assert.deepEqual(r1.body, { ok: true });
+  const r2 = await call("recordDownload", { stickerId: STICKER_1, kind: "sticker" });
+  t.assert.equal(r2.status, 200);
+
+  const after = await call("getPack", { packId: PACK_PUBLISHED });
+  t.assert.equal(after.body.pack.downloadCount, dlBefore + 1);
+  t.assert.equal(after.body.stickers.find((s) => s.id === STICKER_1).downloadCount, stBefore + 1);
+});
+
+/* (10) removeBackground returns the documented unavailable error */
+test("(10) removeBackground is unavailable in the standalone deployment", async (t) => {
+  const r = await call("removeBackground", { dataBase64: IMG_B64, mimeType: "image/jpeg" }, OWNER);
+  t.assert.equal(r.status, 400);
+  t.assert.match(r.body.error, /غير متاحة في النشر المستقل/);
+
+  const badMime = await call("removeBackground", { dataBase64: IMG_B64, mimeType: "image/gif" }, OWNER);
+  t.assert.equal(badMime.status, 400);
+  t.assert.match(badMime.body.error, /JPG أو PNG/);
+});
+
+/* extra: getBootstrap user id is a string; addSticker ownership; gallery */
+test("extra: bootstrap user id is a string; addSticker + gallery flow", async (t) => {
+  const boot = await call("getBootstrap", {}, OWNER);
+  t.assert.equal(boot.status, 200);
+  t.assert.equal(typeof boot.body.user.id, "string");
+  t.assert.equal(boot.body.user.id, "11111111-1111-1111-1111-111111111111");
+  t.assert.equal(boot.body.user.role, "member");
+
+  const addOther = await call("addSticker", { packId: PACK_PUBLISHED, dataBase64: IMG_B64, mimeType: "image/webp" }, OTHER);
+  t.assert.equal(addOther.status, 403);
+
+  const add = await call("addSticker", { packId: PACK_PUBLISHED, name: "New One", dataBase64: IMG_B64, mimeType: "image/webp" }, OWNER);
+  t.assert.equal(add.status, 200);
+  t.assert.match(add.body.url, /\/storage\/v1\/object\/public\/sticker-images\//);
+  t.assert.ok(add.body.url.endsWith(".webp"));
+
+  const pack = await call("getPack", { packId: PACK_PUBLISHED }, OWNER);
+  t.assert.equal(pack.body.stickers.length, 3);
+
+  const del = await call("deleteSticker", { stickerId: add.body.stickerId }, OWNER);
+  t.assert.equal(del.status, 200);
+
+  const gal = await call("addGallerySticker", { name: "Gallery One", dataBase64: IMG_B64, mimeType: "image/webp" }, OWNER);
+  t.assert.equal(gal.status, 200);
+  t.assert.equal(typeof gal.body.packId, "number");
+  const gallery = await call("getGallery", {});
+  t.assert.ok(gallery.body.stickers.some((s) => s.id === gal.body.stickerId && s.isGalleryPack));
+});
+
+/* extra: admin write paths + getCloudConfig deleted + presign + /files */
+test("extra: admin writes, deleted getCloudConfig, presign, /files redirect", async (t) => {
+  const gone = await call("getCloudConfig", {});
+  t.assert.equal(gone.status, 404);
+
+  const cat = await call("adminSaveCategory", { nameAr: "اختبار", nameEn: "Test", icon: "star" }, ADMIN);
+  t.assert.equal(cat.status, 200);
+  const boot = await call("getBootstrap", {});
+  t.assert.equal(boot.body.categories.length, 3);
+  const newCat = boot.body.categories.find((c) => c.nameEn === "Test");
+  const delCat = await call("adminDeleteCategory", { id: newCat.id }, ADMIN);
+  t.assert.equal(delCat.status, 200);
+  const boot2 = await call("getBootstrap", {});
+  t.assert.equal(boot2.body.categories.length, 2);
+
+  const settings = await call("adminUpdateSettings", { maxStickersPerPack: 10, maxStickerBytes: 1000000, maxAudioBytes: 2000000 }, ADMIN);
+  t.assert.equal(settings.status, 200);
+  const boot3 = await call("getBootstrap", {});
+  t.assert.equal(boot3.body.settings.maxStickersPerPack, 10);
+  await call("adminUpdateSettings", { maxStickersPerPack: 30, maxStickerBytes: 2097152, maxAudioBytes: 5242880 }, ADMIN);
+
+  const draft = await call("createPack", { name: "Review Me", publish: "publish" }, OWNER);
+  t.assert.equal(draft.status, 200);
+  const pub = await call("adminReviewPack", { packId: draft.body.packId, action: "publish" }, ADMIN);
+  t.assert.equal(pub.status, 200);
+  const visible = await call("getPack", { packId: draft.body.packId });
+  t.assert.equal(visible.status, 200);
+  t.assert.equal(visible.body.pack.status, "published");
+  await call("deletePack", { packId: draft.body.packId }, OWNER);
+
+  const rep = await call("reportContent", { packId: PACK_PUBLISHED, reason: "test report content" }, OWNER);
+  t.assert.equal(rep.status, 200);
+  const dash = await call("adminGetDashboard", {}, ADMIN);
+  const report = dash.body.reports.find((r) => r.reason === "test report content");
+  t.assert.ok(report);
+  const res = await call("adminResolveReport", { reportId: report.id, status: "resolved" }, ADMIN);
+  t.assert.equal(res.status, 200);
+
+  // Silent success on missing ids (original behaviour, preserved).
+  const noPack = await call("adminReviewPack", { packId: 99999, action: "publish" }, ADMIN);
+  t.assert.equal(noPack.status, 200);
+  const noReport = await call("adminResolveReport", { reportId: 99999, status: "dismissed" }, ADMIN);
+  t.assert.equal(noReport.status, 200);
+
+  const presignAnon = await fetch(`${WORKER_URL}/api/presign`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ contentType: "image/webp", size: 1000 }),
+  });
+  t.assert.equal(presignAnon.status, 401);
+
+  const presign = await fetch(`${WORKER_URL}/api/presign`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${OWNER}` },
+    body: JSON.stringify({ contentType: "image/webp", size: 1000 }),
+  });
+  t.assert.equal(presign.status, 200);
+  const presignBody = await presign.json();
+  t.assert.ok(presignBody.key.startsWith("11111111-1111-1111-1111-111111111111/"));
+  t.assert.equal(typeof presignBody.uploadUrl, "string");
+
+  const files = await fetch(`${WORKER_URL}/files/sticker-images/11111111-1111-1111-1111-111111111111/1/x.webp`, { redirect: "manual" });
+  t.assert.equal(files.status, 302);
+  t.assert.match(files.headers.get("location") ?? "", /\/storage\/v1\/object\/public\/sticker-images\//);
+
+  const stats = await call("getProfileStats", {}, OWNER);
+  t.assert.equal(stats.status, 200);
+  t.assert.ok(stats.body.myPacks >= 1);
+  assert.equal(typeof stats.body.totalDownloads, "number");
+});

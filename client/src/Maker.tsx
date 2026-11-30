@@ -9,8 +9,7 @@ ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, ClipboardPaste, Download, 
 ImagePlus, Layers, Redo2, Save, Send, Sparkles, Trash2, Undo2, Wand2, X,
 } from "lucide-react";
 import { api } from "./api";
-import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
-import type { Actions } from "../../server/src/actions";
+import { FIELDS } from "./fields";
 import {
 buildPackZip, canvasToWebPBlob, chromaRemove, defaultStyle, downloadBlob,
 fileToB64, formatBytes, loadImage, renderSticker, shareFiles, trimCanvas, useApp, usePasteFiles,
@@ -18,7 +17,6 @@ type StickerStyle, type TextLayer,
 } from "./lib";
 import { ImporterApps } from "./components";
 
-const FIELDS = actionFields<typeof Actions>();
 
 interface Snapshot {
   style: StickerStyle;

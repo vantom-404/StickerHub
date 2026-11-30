@@ -8,8 +8,7 @@ Check, ClipboardPaste, Download, FileArchive, Heart, Info, Link2, MessageCircle,
 StopCircle, Trash2, UploadCloud, X,
 } from "lucide-react";
 import { api } from "./api";
-import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
-import type { Actions } from "../../server/src/actions";
+import { FIELDS } from "./fields";
 import {
 buildPackZip, downloadBlob, downloadUrl, fetchFile, fileToB64, formatBytes, loadImage,
 readPackZip, shareFiles, sniffAudioOk, sniffImageKind, useApp, usePasteFiles, whatsAppShareUrl, type Sticker,
@@ -17,7 +16,6 @@ readPackZip, shareFiles, sniffAudioOk, sniffImageKind, useApp, usePasteFiles, wh
 import { AudioPlayer, CategoryIcon, EmptyState, ImporterApps, ReportButton, SkeletonGrid, StickerLightbox } from "./components";
 import { getSupabase, syncPackToCloud, type SyncStickerInput } from "./supabase";
 
-const FIELDS = actionFields<typeof Actions>();
 
 /* ------------------------------ audio recorder ------------------------------ */
 

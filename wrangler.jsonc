@@ -1,0 +1,36 @@
+{
+  // StickerHub — single Cloudflare Worker: Static Assets (built React
+  // frontend from ./dist) + the API router (worker/src/index.ts) on one
+  // origin, so no CORS and no separate VITE_API_BASE are needed.
+  //
+  // R2 is NOT required: the approved decision is Supabase Storage for all
+  // files (buckets sticker-images / sticker-packs / user-avatars, public).
+  // deploy/wrangler.toml + deploy/worker.ts are kept untouched as the old
+  // R2-draft reference and are NOT used by this deployment.
+  //
+  // Vars (public, safe to keep here):
+  //   SUPABASE_URL — the confirmed Supabase project URL.
+  //   SUPABASE_PUBLISHABLE_KEY — the public publishable key (safe in the
+  //     frontend bundle too; verified live 2026-11-30).
+  // Secrets (NEVER in this file — set with `wrangler secret put`):
+  //   SUPABASE_SERVICE_ROLE_KEY — required for admin actions and trusted
+  //     operations. Without it, public reads and user actions still work,
+  //     but every admin action fails with an auth error.
+  // The VITE_* build-time vars for the frontend (VITE_SUPABASE_URL,
+  // VITE_SUPABASE_PUBLISHABLE_KEY, VITE_API_BASE) are NOT read from here —
+  // they must be present in the shell when running `npm run build`
+  // (see .env.example).
+  "name": "stickerhub",
+  "main": "worker/src/index.ts",
+  "compatibility_date": "2026-11-30",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "binding": "ASSETS",
+    "directory": "./dist",
+    "not_found_handling": "single-page-application"
+  },
+  "vars": {
+    "SUPABASE_URL": "https://gaecvgfuiacnzdoxthgw.supabase.co",
+    "SUPABASE_PUBLISHABLE_KEY": ""
+  }
+}

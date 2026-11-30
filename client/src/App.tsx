@@ -4,8 +4,7 @@
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Compass, Home, Images, LayoutGrid, ShieldCheck, UploadCloud, User, Wand2 } from "lucide-react";
-import { setFailureNoticeText } from "@hatch/space-sdk/client";
-import { api } from "./api";
+import { api, onApiError } from "./api";
 import { AppProvider, useApp, type Route } from "./lib";
 import { HomePage, ExplorePage, CategoriesPage } from "./pages-main";
 import { GalleryPage } from "./pages-gallery";
@@ -13,15 +12,17 @@ import { PackDetailPage, UploadPage } from "./pages-pack";
 import { MakerPage } from "./Maker";
 import { ProfilePage, AdminPage } from "./pages-user";
 
-setFailureNoticeText((error, message) => (error instanceof Error && error.message ? error.message : message));
-
 function Shell() {
-  const { t, lang, setLang, route, go, user, dir } = useApp();
+  const { t, lang, setLang, route, go, user, dir, toast } = useApp();
 
   useEffect(() => {
     document.documentElement.lang = lang;
     document.documentElement.dir = dir;
   }, [lang, dir]);
+
+  // Local API error handler: show the action's own error message as a toast.
+  // (Replaces the host's failure-notice hook.)
+  useEffect(() => onApiError((message) => toast(message, "err")), [toast]);
 
   const navItems: Array<{ route: Route; label: string; icon: React.ReactNode; key: string }> = [
     { route: { name: "home" }, label: t.home, icon: <Home size={20} />, key: "home" },

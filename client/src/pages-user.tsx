@@ -8,8 +8,7 @@ BarChart3, Check, Cloud, Download, Flag, HardDrive, Heart, LogIn, LogOut, Pencil
 Settings2, ShieldCheck, Trash2, UploadCloud, UserPlus, Users, X,
 } from "lucide-react";
 import { api } from "./api";
-import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
-import type { Actions } from "../../server/src/actions";
+import { FIELDS } from "./fields";
 import { fileToB64, formatBytes, sniffImageKind, useApp, type Sticker } from "./lib";
 import {
   createCloudPack, deleteCloudPack, fetchCloudProfile, fetchMyCloudPacks,
@@ -18,7 +17,6 @@ import {
 } from "./supabase";
 import { CategoryIcon, EmptyState, PackCard, SkeletonGrid, StickerLightbox, StickerTile } from "./components";
 
-const FIELDS = actionFields<typeof Actions>();
 
 const FREE_STORAGE_BUDGET = 1024 * 1024 * 1024; // 1 GB free-tier reference budget
 

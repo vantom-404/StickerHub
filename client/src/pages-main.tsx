@@ -4,15 +4,13 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Cloud, Download, Heart, Search, Sparkles, TrendingUp, Users, Wand2 } from "lucide-react";
 import { api } from "./api";
-import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
-import type { Actions } from "../../server/src/actions";
+import { FIELDS } from "./fields";
 import { useApp, type Sticker } from "./lib";
 import {
   fetchCloudStickers, fetchPublicCloudPacks, recordCloudDownload, toggleCloudFavorite, useCloud,
 } from "./supabase";
 import { CategoryIcon, EmptyState, PackCard, SkeletonGrid, StickerLightbox, StickerTile } from "./components";
 
-const FIELDS = actionFields<typeof Actions>();
 
 function SectionTitle({ title, action }: { title: React.ReactNode; action?: React.ReactNode }) {
   return (

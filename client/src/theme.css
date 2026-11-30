@@ -172,3 +172,13 @@ select option { background: #163832; color: #f8fafc; }
     min-height: 2rem;
   }
 }
+
+/* Standalone root: replaces the host SDK styles that used to select on
+ * `.hatch-space-root[data-hatch-space-root]` for viewport sizing.
+ * Mobile safe-area insets themselves keep coming from the
+ * `tailwindcss-safe-area` utilities the app already uses (`pt-safe` on the
+ * header, `pb-safe` on the mobile nav), so no inset is applied twice here. */
+.stickerhub-root {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
