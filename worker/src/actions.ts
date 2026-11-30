@@ -42,6 +42,9 @@ export interface ActionCtx {
   auth: RequestAuth;
   anon: SupabaseClient;
   service: SupabaseClient;
+  /** Resolved read client for this request (service when its key works,
+   *  otherwise the caller's RLS-scoped anon client). Cached per request. */
+  readClient?: SupabaseClient;
 }
 
 type Handler = (ctx: ActionCtx, args: never) => Promise<unknown>;
@@ -62,7 +65,21 @@ function asStickerRows(data: unknown): StickerRow[] {
   return (Array.isArray(data) ? data : []) as StickerRow[];
 }
 
-async function fetchPackById(client: SupabaseClient, packId: number): Promise<PackRow | null> {
+/** The client to read with for this request: the service client when its
+ *  key works, otherwise the caller's RLS-scoped anon client. The probe is
+ *  one cheap categories read, cached on the request context. Reads never
+ *  escalate privilege: anon reads stay gated by RLS (owner or public), so
+ *  a caller still cannot see another user's drafts. With the secret set,
+ *  behaviour is unchanged. */
+async function readClient(ctx: ActionCtx): Promise<SupabaseClient> {
+  if (ctx.readClient) return ctx.readClient;
+  const probe = await ctx.service.from("categories").select("id").limit(1);
+  ctx.readClient = probe.error ? ctx.anon : ctx.service;
+  return ctx.readClient;
+}
+
+async function fetchPackById(ctx: ActionCtx, packId: number): Promise<PackRow | null> {
+  const client = await readClient(ctx);
   const { data, error } = await client
     .from("sticker_packs")
     .select("*")
@@ -72,7 +89,8 @@ async function fetchPackById(client: SupabaseClient, packId: number): Promise<Pa
   return (data as PackRow | null) ?? null;
 }
 
-async function fetchStickerById(client: SupabaseClient, stickerId: number): Promise<StickerRow | null> {
+async function fetchStickerById(ctx: ActionCtx, stickerId: number): Promise<StickerRow | null> {
+  const client = await readClient(ctx);
   const { data, error } = await client
     .from("stickers")
     .select("*")
@@ -82,8 +100,8 @@ async function fetchStickerById(client: SupabaseClient, stickerId: number): Prom
   return (data as StickerRow | null) ?? null;
 }
 
-async function getPackOrThrow(client: SupabaseClient, packId: number): Promise<PackRow> {
-  const pack = await fetchPackById(client, packId);
+async function getPackOrThrow(ctx: ActionCtx, packId: number): Promise<PackRow> {
+  const pack = await fetchPackById(ctx, packId);
   if (!pack) throw badRequest("الحزمة غير موجودة");
   return pack;
 }
@@ -618,21 +636,22 @@ export const actions: Record<ActionName, Handler> = {
 
   getPack: handler("getPack", async (ctx, args) => {
     const userId = ctx.auth.user?.id ?? null;
-    const pack = await getPackOrThrow(ctx.service, args.packId);
+    const pack = await getPackOrThrow(ctx, args.packId);
     await assertPackVisible(ctx.service, ctx.auth, pack);
-    const { data: stickerData, error } = await ctx.service
+    const rc = await readClient(ctx);
+    const { data: stickerData, error } = await rc
       .from("stickers")
       .select("*")
       .eq("pack_id", pack.id)
       .order("sort_order", { ascending: true })
       .order("id", { ascending: true });
     throwIfError(error, "تعذّر قراءة الملصقات");
-    const shaped = await shapePacks(ctx.service, [pack], userId);
+    const shaped = await shapePacks(rc, [pack], userId);
     const summary = shaped[0];
     if (!summary) throw badRequest("الحزمة غير موجودة");
     return {
       pack: summary,
-      stickers: await shapeStickers(ctx.service, asStickerRows(stickerData), userId),
+      stickers: await shapeStickers(rc, asStickerRows(stickerData), userId),
       isOwner: pack.owner_id === userId,
     };
   }),
@@ -658,7 +677,7 @@ export const actions: Record<ActionName, Handler> = {
 
   updatePack: handler("updatePack", async (ctx, args) => {
     requireUserId(ctx.auth);
-    const pack = await getPackOrThrow(ctx.service, args.packId);
+    const pack = await getPackOrThrow(ctx, args.packId);
     const access = await requirePackEdit(ctx, pack, "لا تملك صلاحية تعديل هذه الحزمة");
     const client = writeClient(ctx, access);
     const patch: Record<string, unknown> = {};
@@ -672,7 +691,7 @@ export const actions: Record<ActionName, Handler> = {
         patch.cover_url = null;
         patch.cover_object_key = null;
       } else {
-        const st = await fetchStickerById(ctx.service, args.coverStickerId);
+        const st = await fetchStickerById(ctx, args.coverStickerId);
         if (st) {
           patch.cover_url = st.image_url;
           patch.cover_object_key = st.object_key;
@@ -687,7 +706,7 @@ export const actions: Record<ActionName, Handler> = {
 
   deletePack: handler("deletePack", async (ctx, args) => {
     requireUserId(ctx.auth);
-    const pack = await getPackOrThrow(ctx.service, args.packId);
+    const pack = await getPackOrThrow(ctx, args.packId);
     const access = await requirePackEdit(ctx, pack, "لا تملك صلاحية حذف هذه الحزمة");
     const client = writeClient(ctx, access);
     // A single DELETE suffices: all child FKs are ON DELETE CASCADE.
@@ -700,10 +719,11 @@ export const actions: Record<ActionName, Handler> = {
   addSticker: handler("addSticker", async (ctx, args) => {
     const userId = requireUserId(ctx.auth);
     const settings = await getSettings(ctx.service);
-    const pack = await getPackOrThrow(ctx.service, args.packId);
+    const pack = await getPackOrThrow(ctx, args.packId);
     const access = await requirePackEdit(ctx, pack, "لا تملك صلاحية التعديل على هذه الحزمة");
     const client = writeClient(ctx, access);
-    const { data: countData, error: countError } = await ctx.service
+    const rc = await readClient(ctx);
+    const { data: countData, error: countError } = await rc
       .from("stickers")
       .select("id")
       .eq("pack_id", pack.id);
@@ -757,9 +777,9 @@ export const actions: Record<ActionName, Handler> = {
 
   updateSticker: handler("updateSticker", async (ctx, args) => {
     requireUserId(ctx.auth);
-    const sticker = await fetchStickerById(ctx.service, args.stickerId);
+    const sticker = await fetchStickerById(ctx, args.stickerId);
     if (!sticker) throw badRequest("الملصق غير موجود");
-    const pack = await getPackOrThrow(ctx.service, sticker.pack_id);
+    const pack = await getPackOrThrow(ctx, sticker.pack_id);
     const access = await requirePackEdit(ctx, pack, "لا تملك صلاحية تعديل هذا الملصق");
     const client = writeClient(ctx, access);
     const patch: Record<string, unknown> = {};
@@ -772,9 +792,9 @@ export const actions: Record<ActionName, Handler> = {
 
   deleteSticker: handler("deleteSticker", async (ctx, args) => {
     requireUserId(ctx.auth);
-    const sticker = await fetchStickerById(ctx.service, args.stickerId);
+    const sticker = await fetchStickerById(ctx, args.stickerId);
     if (!sticker) throw badRequest("الملصق غير موجود");
-    const pack = await getPackOrThrow(ctx.service, sticker.pack_id);
+    const pack = await getPackOrThrow(ctx, sticker.pack_id);
     const access = await requirePackEdit(ctx, pack, "لا تملك صلاحية حذف هذا الملصق");
     const client = writeClient(ctx, access);
     // Child rows (audio, favorites, likes, reports, downloads) cascade.
@@ -785,7 +805,7 @@ export const actions: Record<ActionName, Handler> = {
 
   reorderStickers: handler("reorderStickers", async (ctx, args) => {
     requireUserId(ctx.auth);
-    const pack = await getPackOrThrow(ctx.service, args.packId);
+    const pack = await getPackOrThrow(ctx, args.packId);
     const access = await requirePackEdit(ctx, pack, "لا تملك صلاحية تعديل هذه الحزمة");
     const client = writeClient(ctx, access);
     const { data, error } = await ctx.service
@@ -812,10 +832,11 @@ export const actions: Record<ActionName, Handler> = {
   }),
 
   getPackExport: handler("getPackExport", async (ctx, args) => {
-    const pack = await getPackOrThrow(ctx.service, args.packId);
+    const pack = await getPackOrThrow(ctx, args.packId);
     await assertPackVisible(ctx.service, ctx.auth, pack);
-    const owner = await fetchProfile(ctx.service, pack.owner_id);
-    const { data: stickerData, error } = await ctx.service
+    const rc = await readClient(ctx);
+    const owner = await fetchProfile(rc, pack.owner_id);
+    const { data: stickerData, error } = await rc
       .from("stickers")
       .select("*")
       .eq("pack_id", pack.id)
@@ -829,7 +850,7 @@ export const actions: Record<ActionName, Handler> = {
       if (!s) continue;
       if (!s.image_url) continue;
       const ext = s.mime_type.includes("webp") ? "webp" : s.mime_type.includes("png") ? "png" : "webp";
-      const { data: audioData } = await ctx.service
+      const { data: audioData } = await rc
         .from("sticker_audio")
         .select("*")
         .eq("sticker_id", s.id)
@@ -893,7 +914,7 @@ export const actions: Record<ActionName, Handler> = {
       throwIfError(error, "تعذّر إنشاء حزمة المعرض");
       const row = data as { id: number } | null;
       if (!row) throw new Error("failed to create gallery pack");
-      pack = await getPackOrThrow(ctx.service, row.id);
+      pack = await getPackOrThrow(ctx, row.id);
     } else if (pack.status !== "published") {
       const { error } = await ctx.anon
         .from("sticker_packs")
@@ -947,9 +968,9 @@ export const actions: Record<ActionName, Handler> = {
   attachAudio: handler("attachAudio", async (ctx, args) => {
     const userId = requireUserId(ctx.auth);
     const settings = await getSettings(ctx.service);
-    const sticker = await fetchStickerById(ctx.service, args.stickerId);
+    const sticker = await fetchStickerById(ctx, args.stickerId);
     if (!sticker) throw badRequest("الملصق غير موجود");
-    const pack = await getPackOrThrow(ctx.service, sticker.pack_id);
+    const pack = await getPackOrThrow(ctx, sticker.pack_id);
     const access = await requirePackEdit(ctx, pack, "لا تملك صلاحية تعديل هذا الملصق");
     const client = writeClient(ctx, access);
     const bytes = decodeBase64(args.dataBase64);
@@ -977,9 +998,9 @@ export const actions: Record<ActionName, Handler> = {
 
   removeAudio: handler("removeAudio", async (ctx, args) => {
     requireUserId(ctx.auth);
-    const sticker = await fetchStickerById(ctx.service, args.stickerId);
+    const sticker = await fetchStickerById(ctx, args.stickerId);
     if (!sticker) throw badRequest("الملصق غير موجود");
-    const pack = await getPackOrThrow(ctx.service, sticker.pack_id);
+    const pack = await getPackOrThrow(ctx, sticker.pack_id);
     const access = await requirePackEdit(ctx, pack, "لا تملك صلاحية تعديل هذا الملصق");
     const client = writeClient(ctx, access);
     const { error } = await client.from("sticker_audio").delete().eq("sticker_id", args.stickerId);
@@ -1154,7 +1175,7 @@ export const actions: Record<ActionName, Handler> = {
     for (const r of (Array.isArray(reportRows) ? reportRows : []) as ReportRow[]) {
       let packName: string | null = null;
       if (r.pack_id) {
-        const pr = await fetchPackById(ctx.service, r.pack_id);
+        const pr = await fetchPackById(ctx, r.pack_id);
         packName = pr?.name ?? null;
       }
       reportList.push({
@@ -1171,7 +1192,7 @@ export const actions: Record<ActionName, Handler> = {
     for (const d of (Array.isArray(dlRows) ? dlRows : []) as DownloadRow[]) {
       let packName: string | null = null;
       if (d.pack_id) {
-        const pr = await fetchPackById(ctx.service, d.pack_id);
+        const pr = await fetchPackById(ctx, d.pack_id);
         packName = pr?.name ?? null;
       }
       dlList.push({ id: d.id, kind: d.kind, packName, createdAt: d.created_at });
