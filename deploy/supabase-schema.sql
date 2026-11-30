@@ -426,3 +426,35 @@ insert into public.categories (name_ar, name_en, icon, sort_order) values
   ('ألعاب', 'Gaming', 'gamepad-2', 9),
   ('ملصقات صوتية', 'Audio Stickers', 'volume-2', 10)
 on conflict do nothing;
+
+-- ------------------------------------------- table privileges (RLS) -------
+-- RLS policies alone are not enough: the anon/authenticated roles also need
+-- table privileges, otherwise every API call fails with 42501 permission
+-- denied before RLS is even evaluated. The grants below match the policies
+-- exactly (least privilege — RLS still enforces row-level access).
+
+grant usage, select on all sequences in schema public to anon, authenticated;
+alter default privileges in schema public
+  grant usage, select on sequences to anon, authenticated;
+
+grant select on public.categories to anon, authenticated;
+
+grant select on public.profiles to anon;
+grant select, insert, update on public.profiles to authenticated;
+
+grant select on public.sticker_packs to anon;
+grant select, insert, update, delete on public.sticker_packs to authenticated;
+
+grant select on public.stickers to anon;
+grant select, insert, update, delete on public.stickers to authenticated;
+
+grant select on public.sticker_audio to anon;
+grant select, insert, update, delete on public.sticker_audio to authenticated;
+
+grant select, insert, update, delete on public.favorites to authenticated;
+grant select, insert, update, delete on public.likes to authenticated;
+
+grant insert on public.downloads to anon;
+grant select, insert on public.downloads to authenticated;
+
+grant select, insert on public.reports to authenticated;
