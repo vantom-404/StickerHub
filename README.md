@@ -1,28 +1,24 @@
 <div align="center">
 
-# 🎨 StickerHub
+<img src="https://raw.githubusercontent.com/vantom-404/StickerHub/main/client/public/favicon.svg" alt="StickerHub logo" width="104" height="104" />
 
-<p align="center">
-  <img src="https://raw.githubusercontent.com/vantom-404/StickerHub/main/client/public/favicon.svg" alt="StickerHub" width="112" height="112" />
-  <br />
-  <sub><strong></strong></sub>
-</p>
+# StickerHub
 
-### Create. Customize. Share.
+### Create · Customize · Discover · Share
 
-**A modern, browser-based platform for creating, managing, and sharing WhatsApp sticker packs.**
+**A browser-based workspace for creating, organizing, and sharing WhatsApp sticker packs.**
 
-منصة لإنشاء الملصقات وتخصيصها وتنظيمها ومشاركتها، مع دعم العربية والإنجليزية وتجربة استخدام متجاوبة.
+منصة ويب لإنشاء ملصقات واتساب وتخصيصها وتنظيمها ومشاركتها، بواجهة تدعم العربية والإنجليزية.
 
 <br />
 
-[![React](https://img.shields.io/badge/React-19-149ECA?style=for-the-badge&logo=react&logoColor=white)](https://react.dev/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![Vite](https://img.shields.io/badge/Vite-7-646CFF?style=for-the-badge&logo=vite&logoColor=white)](https://vite.dev/)
-[![Supabase](https://img.shields.io/badge/Supabase-PostgreSQL-3FCF8E?style=for-the-badge&logo=supabase&logoColor=white)](https://supabase.com/)
-[![Cloudflare](https://img.shields.io/badge/Cloudflare-Pages%20%7C%20Workers-F38020?style=for-the-badge&logo=cloudflare&logoColor=white)](https://www.cloudflare.com/)
+[![React](https://img.shields.io/badge/React-19-149ECA?style=flat-square&logo=react&logoColor=white)](https://react.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Vite](https://img.shields.io/badge/Vite-7-646CFF?style=flat-square&logo=vite&logoColor=white)](https://vite.dev/)
+[![Supabase](https://img.shields.io/badge/Supabase-PostgreSQL-3FCF8E?style=flat-square&logo=supabase&logoColor=white)](https://supabase.com/)
+[![Cloudflare](https://img.shields.io/badge/Cloudflare-Pages%20%7C%20Workers-F38020?style=flat-square&logo=cloudflare&logoColor=white)](https://www.cloudflare.com/)
 
-[Explore the repository](https://github.com/vantom-404/StickerHub) · [Report a bug](https://github.com/vantom-404/StickerHub/issues) · [Request a feature](https://github.com/vantom-404/StickerHub/issues)
+[**Live Demo**](https://hub.stikora.workers.dev) · [Repository](https://github.com/vantom-404/StickerHub) · [Issues & Feedback](https://github.com/vantom-404/StickerHub/issues)
 
 </div>
 
@@ -30,189 +26,185 @@
 
 ## Contents
 
-- [Overview](#-overview)
-- [Screenshots](#-screenshots)
+- [About](#-about)
+- [Preview](#-preview)
 - [Features](#-features)
-- [AI Sticker Maker workflow](#-ai-sticker-maker-workflow)
-- [WhatsApp export and audio notes](#-whatsapp-export-and-audio-notes)
-- [Technology stack](#-technology-stack)
+- [Sticker Maker](#-sticker-maker)
+- [Export and audio](#-export-and-audio)
+- [Technology](#-technology)
 - [Architecture](#-architecture)
-- [Run locally](#-run-locally)
-- [Environment configuration](#-environment-configuration)
-- [Deploy](#-deploy)
-- [Free-tier considerations](#-free-tier-considerations)
+- [Getting started](#-getting-started)
+- [Configuration](#-configuration)
+- [Deployment](#-deployment)
+- [Recent platform capabilities](#-recent-platform-capabilities)
+- [Branding and PWA](#-branding-and-pwa)
 - [Security](#-security)
 - [Project structure](#-project-structure)
-- [Known limitations](#-known-limitations)
+- [Limitations](#-limitations)
 - [License](#-license)
 
-## 🌟 Overview
+## 🌟 About
 
-StickerHub brings sticker discovery, pack management, and sticker creation into one responsive web experience. Users can explore sticker packs, upload their own media, build custom packs in the Maker, and download files prepared for use with compatible WhatsApp sticker-import applications.
+StickerHub brings sticker discovery, pack management, and sticker creation together in one responsive web application. Browse packs, upload your own media, design custom stickers, and export your work for use with compatible WhatsApp sticker-import applications.
 
-The interface is designed for both **Arabic (RTL)** and **English (LTR)**, with a dark visual theme and a mobile-friendly layout.
+**Designed for a bilingual experience**
+- Arabic interface with right-to-left (RTL) layout.
+- English interface with left-to-right (LTR) layout.
+- Responsive experience for desktop and mobile.
+- Dark interface with a modern, glass-inspired visual style.
 
-### What you can do
+## 📸 Preview
 
-- Discover sticker packs with search, filters, and sorting.
-- Create and manage packs with covers, categories, descriptions, and sticker ordering.
-- Upload multiple images and associate separate audio files.
-- Edit images in a canvas-based sticker editor.
-- Export processed stickers and pack metadata as a ZIP archive.
-- Manage platform content through an administration dashboard.
+<div align="center">
 
-## 📸 Screenshots
+### Sticker Maker — walkthrough
 
-Real screenshots from the live app — [StickerHub](https://hub.stikora.workers.dev).
-لقطات حقيقية من التطبيق الحي.
+<img src="docs/screenshots/ai-sticker-maker.gif" alt="Sticker Maker walkthrough showing upload, background removal, editing, and pack setup" width="820" />
 
-### 🎬 AI Sticker Maker in action
+<sub>Upload → Background removal → Customize → Pack details</sub>
 
-<img src="docs/screenshots/ai-sticker-maker.gif" alt="AI Sticker Maker demo: upload an image, remove the background with AI, edit with a neon template, fill in the pack details" width="720">
+</div>
 
-Upload → AI background removal → edit → pack details. A real run recorded from the live site; it stops at the pack form because preview/export needs a pack name.
-رفع الصورة ← إزالة الخلفية بالذكاء الاصطناعي ← التحرير ← بيانات الحزمة. تسجيل حقيقي من الموقع الحي.
+### Application screens
 
-### 🖼️ App screens
-
-| Home — الرئيسية | Explore — استكشف |
-| --- | --- |
-| ![Homepage](docs/screenshots/home-desktop.png) | ![Explore](docs/screenshots/explore.png) |
-
-| Categories — التصنيفات | Maker: upload — الصانع: رفع الصور |
-| --- | --- |
-| ![Categories](docs/screenshots/categories.png) | ![Maker upload](docs/screenshots/maker-upload.png) |
-
-| Maker: AI background removal — إزالة الخلفية | Maker: editor — التحرير والتخصيص |
-| --- | --- |
-| ![Maker background removal](docs/screenshots/maker-background-removal.png) | ![Maker editor](docs/screenshots/maker-edit.png) |
-
-| Sound sticker — الملصق الصوتي |
-| --- |
-| <img src="docs/screenshots/sound-sticker.png" alt="Sound sticker Maker: video step with clip selection (start + duration)" width="720"> |
-
-| Mobile home — الرئيسية على الموبايل |
-| --- |
-| <img src="docs/screenshots/home-mobile.png" alt="Homepage on mobile" width="300"> |
+| **Home · Desktop** | **Explore** |
+|:---:|:---:|
+| <img src="docs/screenshots/home-desktop.png" alt="StickerHub desktop home screen" width="100%" /> | <img src="docs/screenshots/explore.png" alt="StickerHub explore screen" width="100%" /> |
+| **Categories** | **Maker · Upload** |
+| <img src="docs/screenshots/categories.png" alt="StickerHub categories screen" width="100%" /> | <img src="docs/screenshots/maker-upload.png" alt="StickerHub maker upload screen" width="100%" /> |
+| **Background removal** | **Sticker editor** |
+| <img src="docs/screenshots/maker-background-removal.png" alt="StickerHub background removal screen" width="100%" /> | <img src="docs/screenshots/maker-edit.png" alt="StickerHub sticker editor screen" width="100%" /> |
+| **Sound Sticker Maker** | **Mobile home** |
+| <img src="docs/screenshots/sound-sticker.png" alt="StickerHub sound sticker maker" width="100%" /> | <img src="docs/screenshots/home-mobile.png" alt="StickerHub mobile home screen" width="100%" /> |
 
 ## ✨ Features
 
-| Area | Capabilities |
+| Feature area | What it offers |
 | --- | --- |
-| **Explore** | Search, filter by static / animated / audio-associated content, and sort by newest or popularity |
-| **Sticker packs** | Pack details, cover, owner information, sticker count, animated preview, and audio playback |
-| **Media upload** | Drag and drop, multiple files, file-type validation, audio linking (MP3 / OGG / WebM), and in-browser audio recording |
-| **Pack management** | Name, description, category, cover image, sticker ordering, draft and publish workflow |
+| **Explore** | Search, categories, filters for static / animated / audio-associated content, and sorting by newest or popularity |
+| **Sticker packs** | Pack details, cover, owner information, sticker count, animated previews, and audio playback |
+| **Uploads** | Drag and drop, multiple image files, file validation, audio association, and in-browser audio recording |
+| **Sticker editor** | Canvas editing, borders, shadows, text, emoji, templates, undo / redo, zoom, and before/after comparison |
+| **Pack management** | Name, description, category, cover image, sticker ordering, drafts, and publishing |
 | **Profiles** | Published packs, favorites, and download counts |
-| **Administration** | Statistics, pre-publication pack review, user and category management, reports, storage visibility, and free-tier usage |
-| **Experience** | Dark theme, glassmorphism-inspired UI, responsive layouts, Arabic RTL, and English LTR |
+| **Administration** | Statistics, pack review, user and category management, reports, storage visibility, and free-tier usage |
+| **Bilingual UI** | Arabic RTL, English LTR, responsive layouts, and a dark visual theme |
 
-## 🪄 AI Sticker Maker workflow
+## 🪄 Sticker Maker
 
-The Maker is organized as a five-step creation flow:
+The Maker guides users through a five-step creation process.
 
 1. **Choose images** — add up to 30 photos in JPG, PNG, or WebP format.
-2. **Prepare the background** — use the available AI or local in-browser background-removal path, with a keep-original fallback. Advanced AI background removal is optional; the deployment guide describes the local-first setup.
-3. **Customize the sticker** — use the canvas editor to add borders, shadows, Arabic or English text, emoji, and visual templates:
+2. **Prepare the background** — use the available AI or local in-browser background-removal path, with a keep-original fallback.
+3. **Customize the sticker** — add borders, shadows, Arabic or English text, and emoji. Available editor styles include:
    - White Border
    - Black Border
    - Neon Glow
    - Cartoon
    - Meme
    - Minimal
+4. **Build the pack** — define the pack name, description, category, cover, and sticker order. Save a draft or publish it.
+5. **Preview and export** — review the result and export the generated pack files.
 
-   The editor also provides undo / redo, zoom, and before/after comparison.
-4. **Build the pack** — set its name, description, category, cover, sticker order, and whether it should remain a draft or be published.
-5. **Preview and export** — review the result, export the pack, and publish when ready.
+The editor also includes undo / redo, zoom controls, and before/after comparison. Advanced AI background removal is optional; local editing does not require a paid AI API.
 
-## 📦 WhatsApp export and audio notes
+## 📦 Export and audio
 
-### Sticker pack export
+### WhatsApp sticker export
 
-The export workflow produces:
-
+The export workflow generates:
 - WebP sticker images at **512 × 512**.
 - Transparent backgrounds where supported by the source image and editing workflow.
 - A tray icon.
 - A `manifest.json` file.
 - A downloadable ZIP archive containing the generated pack files.
 
-> **Important:** The generated ZIP is not a native WhatsApp import package. Use a compatible third-party sticker-import application to add the exported stickers to WhatsApp. Follow the import instructions provided by that application.
+> **Important:** The ZIP archive is not a native WhatsApp import package. To add the exported stickers to WhatsApp, use a compatible third-party sticker-import application and follow that application's import instructions.
 
 ### Audio-associated stickers
 
-Audio is stored as a separate platform file. It is **not** a native WhatsApp audio-sticker format. The sticker image and its associated audio can be downloaded or shared as separate files.
+StickerHub can associate audio with sticker content. Audio is stored as a separate platform file and is **not** a native WhatsApp audio-sticker format. The sticker image and its associated audio can be downloaded or shared separately.
 
-## 🧰 Technology stack
+### Sound Sticker Maker
+
+The platform also supports sound-sticker creation and importing supported public video links from TikTok, Facebook, X, Instagram, YouTube, and direct MP4 URLs. Import availability depends on each source platform, its access restrictions, and the current implementation.
+
+## 🧰 Technology
 
 | Layer | Technologies |
 | --- | --- |
 | Frontend | React 19, TypeScript, Vite 7 |
 | UI and styling | Tailwind CSS 4, Lucide React |
-| Motion and interaction | Motion / animation utilities used by the application |
 | Data fetching | TanStack Query |
 | Validation | Zod |
 | Database and authentication | Supabase PostgreSQL, Supabase Auth, Row Level Security |
-| Lightweight API | Cloudflare Workers |
+| API | Cloudflare Workers |
 | Server-side workflows | Supabase Edge Functions |
 | Object storage | Cloudflare R2 |
 | Image processing | Browser Canvas API and Web Workers |
 | ORM / data tooling | Drizzle ORM |
 
-Image resizing, cropping, WebP conversion, and compression are designed to run in the browser. The Worker is intended for lightweight API and upload-signing tasks rather than heavy image processing.
+Image resizing, cropping, WebP conversion, and compression are designed to run in the browser. Cloudflare Workers are used for lightweight API and upload-signing tasks rather than heavy image processing.
 
 ## 🏗 Architecture
 
-The application separates the browser experience, application data, and object storage.
+StickerHub separates the browser application, data services, server-side workflows, and object storage.
 
 ```mermaid
 flowchart TD
-    U[User: Desktop or Mobile Browser]
-    FE[React + TypeScript + Vite]
-    CANVAS[Canvas API + Web Workers]
+    USER[Desktop / Mobile Browser]
+    APP[React + TypeScript + Vite]
+    IMAGE[Canvas API + Web Workers]
     AUTH[Supabase Auth]
     DB[(Supabase PostgreSQL + RLS)]
     EDGE[Supabase Edge Functions]
-    API[Cloudflare Worker]
-    R2[(Private Cloudflare R2 Bucket)]
+    WORKER[Cloudflare Worker]
+    R2[(Cloudflare R2)]
 
-    U --> FE
-    FE --> CANVAS
-    FE --> AUTH
+    USER --> APP
+    APP --> IMAGE
+    APP --> AUTH
     AUTH --> DB
-    FE --> DB
-    FE --> EDGE
-    FE --> API
-    API -->|Presigned upload URL| FE
-    FE -->|Direct file upload| R2
-    API -->|Controlled file delivery| R2
+    APP --> DB
+    APP --> EDGE
+    APP --> WORKER
+    WORKER -->|Signed upload URL| APP
+    APP -->|Direct media upload| R2
+    WORKER -->|Controlled media delivery| R2
 ```
 
-**Typical media flow**
+### Typical media upload flow
 
 1. The browser prepares the image using local processing tools.
 2. The frontend requests an upload URL from the Worker.
 3. The Worker validates the requested media type and size before issuing the URL.
-4. The browser uploads the file directly to the R2 bucket.
+4. The browser uploads the file directly to R2.
 5. Pack and sticker metadata is stored in Supabase.
 
-The exact enabled flows depend on the deployment configuration and the services you have provisioned.
+The exact enabled flows depend on the deployment configuration and provisioned services.
 
-## 💻 Run locally
+## 💻 Getting started
 
 ### Prerequisites
 
 - Node.js and npm.
-- A modern browser.
-- A Supabase project for remote authentication and database features (optional for trying the local-storage fallback).
+- A modern web browser.
+- A Supabase project for remote authentication and database features. Supabase configuration is optional when trying the local-storage fallback.
 
-### Installation
+### 1. Clone the repository
 
 ```bash
 git clone https://github.com/vantom-404/StickerHub.git
 cd StickerHub
+```
+
+### 2. Install dependencies
+
+```bash
 npm install
 ```
+
+### 3. Configure environment variables
 
 Create your local environment file:
 
@@ -220,19 +212,21 @@ Create your local environment file:
 cp .env.example .env
 ```
 
-On Windows PowerShell, use:
+On Windows PowerShell:
 
 ```powershell
 Copy-Item .env.example .env
 ```
 
-Add the public Supabase settings if you want to connect a Supabase project, then start the development server:
+Add the public Supabase settings if you want to connect a Supabase project.
+
+### 4. Start the development server
 
 ```bash
 npm run dev
 ```
 
-Vite prints the local development URL in the terminal.
+Vite will print the local development URL in the terminal.
 
 ### Available scripts
 
@@ -242,23 +236,25 @@ Vite prints the local development URL in the terminal.
 | `npm run build` | Build the production frontend |
 | `npm run preview` | Preview the production build locally |
 | `npm run typecheck` | Run TypeScript checks for client and Worker |
-| `npm run typecheck:worker` | Run TypeScript checks for the Worker |
+| `npm run typecheck:worker` | Run Worker TypeScript checks |
 | `npm run dev:worker` | Run the Cloudflare Worker locally with Wrangler |
 | `npm run test:worker` | Run the Worker test suite |
 
-## 🔐 Environment configuration
+## 🔐 Configuration
 
-The frontend reads the following public variables:
+### Frontend environment variables
 
-| Variable | Purpose | Exposure |
+| Variable | Purpose | Visibility |
 | --- | --- | --- |
 | `VITE_SUPABASE_URL` | Supabase project URL | Public |
 | `VITE_SUPABASE_PUBLISHABLE_KEY` | Supabase publishable key | Public |
-| `VITE_API_BASE` | Base URL of the Cloudflare Worker API | Public |
+| `VITE_API_BASE` | Cloudflare Worker API base URL | Public |
 
-The Worker requires server-side configuration. Set secrets using Wrangler; **never place these values in frontend variables or commit them to Git**.
+### Worker configuration
 
-| Worker setting | Purpose |
+Configure the following values as server-side settings or secrets. **Never expose them through frontend variables or commit them to Git.**
+
+| Setting | Purpose |
 | --- | --- |
 | `SUPABASE_URL` | Supabase project URL |
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase service-role credential |
@@ -267,7 +263,7 @@ The Worker requires server-side configuration. Set secrets using Wrangler; **nev
 | `R2_ACCESS_KEY_ID` | R2 API access key |
 | `R2_SECRET_ACCESS_KEY` | R2 API secret |
 
-Example Worker secret commands:
+Example Wrangler secret commands:
 
 ```bash
 npx wrangler secret put SUPABASE_SERVICE_ROLE_KEY
@@ -275,21 +271,21 @@ npx wrangler secret put R2_ACCESS_KEY_ID
 npx wrangler secret put R2_SECRET_ACCESS_KEY
 ```
 
-Refer to [`deploy/README.md`](deploy/README.md) and [`.env.example`](.env.example) for the deployment-specific configuration. Use placeholder values in documentation and keep real credentials out of commits.
+For deployment-specific values and setup details, see [`deploy/README.md`](deploy/README.md) and [`.env.example`](.env.example).
 
-## 🚀 Deploy
+## 🚀 Deployment
 
-StickerHub includes deployment guidance for the following services:
+StickerHub includes deployment guidance for the following services.
 
 | Component | Service | Responsibility |
 | --- | --- | --- |
 | Frontend | Cloudflare Pages | Hosts the built React application |
-| Database and authentication | Supabase | PostgreSQL, user authentication, and Row Level Security |
+| Database and authentication | Supabase | PostgreSQL, authentication, and Row Level Security |
 | Object storage | Cloudflare R2 | Stores original and processed media, covers, and ZIP packages |
-| Lightweight API | Cloudflare Workers | Validates upload requests and provides presigned upload URLs |
-| Server-side functions | Supabase Edge Functions | Supports configured server-side workflows |
+| Lightweight API | Cloudflare Workers | Validates upload requests and provides signed upload URLs |
+| Server-side workflows | Supabase Edge Functions | Runs configured server-side operations |
 
-### Deployment outline
+### Deployment checklist
 
 1. Create a Supabase project and apply the SQL schema from the `deploy/` directory.
 2. Configure the required authentication providers in Supabase.
@@ -299,62 +295,43 @@ StickerHub includes deployment guidance for the following services:
 6. Connect the GitHub repository, set the build command to `npm run build`, and set the output directory to `dist`.
 7. Deploy and verify sign-up, pack creation, media upload, export, and the WhatsApp import workflow.
 
-For the complete service-specific instructions, limits, and configuration notes, see **[`deploy/README.md`](deploy/README.md)**.
+For complete service-specific instructions, limits, and configuration notes, see **[`deploy/README.md`](deploy/README.md)**.
 
-### Confirmation emails — branded template via the Send Email hook
+### Branded confirmation emails
 
-Supabase's free plan locks the dashboard email-template editor, so
-StickerHub sends its branded Arabic confirmation email through a Supabase
-Auth **Send Email hook** instead of the built-in templates:
+StickerHub sends branded Arabic confirmation emails through a Supabase Auth **Send Email hook** implemented as a Supabase Edge Function using Gmail SMTP.
 
-- Hook code: [`supabase/functions/send-email/`](supabase/functions/send-email/)
-  (Edge Function, Gmail SMTP). Branded template:
-  [`stickerhub-email-template/confirm-signup.html`](stickerhub-email-template/confirm-signup.html).
-- Secrets (Edge Functions → Secrets, never in code): `GMAIL_USER`,
-  `GMAIL_APP_PASSWORD`, `SEND_EMAIL_HOOK_SECRET`.
-- Setup: deploy the function with JWT verification **off**, then enable the
-  Send Email hook in Authentication → Hooks. Full steps:
-  [`supabase/functions/send-email/README.md`](supabase/functions/send-email/README.md).
+- Function: [`supabase/functions/send-email/`](supabase/functions/send-email/)
+- Email template: [`stickerhub-email-template/confirm-signup.html`](stickerhub-email-template/confirm-signup.html)
+- Setup guide: [`supabase/functions/send-email/README.md`](supabase/functions/send-email/README.md)
 
-> **Free alternative to Pro/custom SMTP:** the Send Email hook is
-> available on the Free plan, so this is the way to send branded
-> confirmation emails without a Pro subscription or a custom SMTP
-> provider. If you later upgrade to Pro (or configure custom SMTP in the
-> dashboard), you can use Supabase's built-in custom-SMTP path instead
-> and remove the hook.
+Required Edge Function secrets:
+- `GMAIL_USER`
+- `GMAIL_APP_PASSWORD`
+- `SEND_EMAIL_HOOK_SECRET`
 
+Deploy the function with JWT verification disabled as described in its setup guide, then enable the Send Email hook in Supabase Authentication → Hooks. Keep all SMTP credentials and hook secrets out of source control.
 
-## 🆕 Latest platform updates
+## 🆕 Recent platform capabilities
 
-The latest application update also introduces the following capabilities:
+- **Sound-sticker creation** with separately associated audio.
+- **Video-link import** for supported public sources, including TikTok, Facebook, X, Instagram, YouTube, and direct MP4 links.
+- **Administration and moderation** tools for platform management and user moderation.
+- **Branded confirmation email** using a Supabase Auth hook and a Supabase Edge Function.
 
-- **Sound-sticker creation:** create sticker content with associated audio.
-- **Public video-link import:** import supported video sources from TikTok, Facebook, X, Instagram, YouTube, and direct MP4 links into the sound-sticker Maker. Availability depends on the source platform and its access restrictions.
-- **Administration and moderation:** expanded admin dashboard capabilities for platform management and user moderation.
-- **Branded confirmation email:** Arabic confirmation-email template delivered through a Supabase Auth Send Email hook, using a Supabase Edge Function and Gmail SMTP. Configure the required secrets as described in the dedicated [Send Email function guide](supabase/functions/send-email/README.md).
+Feature availability can depend on source-platform restrictions and deployment configuration.
 
-## 🎨 Brand assets, favicon and PWA
+## 🎨 Branding and PWA
 
-StickerHub includes a custom SVG favicon and installable-app metadata:
+The repository includes custom branding and installable web-app metadata:
 
-- **SVG favicon:** [`client/public/favicon.svg`](client/public/favicon.svg)
-- **Web app manifest:** [`client/public/manifest.webmanifest`](client/public/manifest.webmanifest)
-- **App icons:** PNG icon sizes and maskable icon referenced by the web app manifest.
-- **Browser theme:** dark theme color aligned with the StickerHub interface.
-- **Loading screen:** branded splash screen displayed while the application initializes.
+| Asset | Repository path |
+| --- | --- |
+| SVG favicon | [`client/public/favicon.svg`](client/public/favicon.svg) |
+| Web app manifest | [`client/public/manifest.webmanifest`](client/public/manifest.webmanifest) |
+| App icons | PNG and maskable icons referenced by the manifest |
 
-The HTML entry point also defines the page title, description, canonical URL, Open Graph metadata, Twitter card metadata, and structured data for search and social previews.
-
-## 💸 Free-tier considerations
-
-The repository includes a deployment path intended to use free service tiers. Free-tier availability and quotas are controlled by the providers and may change.
-
-- Supabase Free has database, authentication, inactivity, and project limits.
-- Cloudflare R2 has storage and operation quotas.
-- Cloudflare Workers has request and CPU limits.
-- Cloudflare Pages has build limits.
-
-Check the current provider pricing and quotas before deploying publicly. “Free-tier deployable” does not mean unlimited usage or a guarantee that every deployment remains at zero cost.
+The application also includes a dark browser theme color and a branded loading screen. The HTML entry point defines page metadata for search and social previews, including title, description, canonical URL, Open Graph, and Twitter card metadata.
 
 ## 🛡 Security
 
@@ -363,47 +340,60 @@ Check the current provider pricing and quotas before deploying publicly. “Free
 - Enable and review Row Level Security policies for user-owned records.
 - Keep the R2 bucket private when using controlled delivery or signed upload URLs.
 - Apply least-privilege permissions to Cloudflare API tokens.
-- Never commit real `.env` files, access tokens, or private keys.
+- Never commit real `.env` files, access tokens, SMTP credentials, or private keys.
 
 ## 🗂 Project structure
 
-The repository includes the main application and a dedicated deployment directory. Key deployment assets include:
+Selected repository paths:
 
 ```text
 StickerHub/
+├── client/
+│   └── public/
+│       ├── favicon.svg
+│       └── manifest.webmanifest
 ├── deploy/
 │   ├── README.md
 │   ├── supabase-schema.sql
 │   ├── worker.ts
 │   └── wrangler.toml
+├── docs/
+│   └── screenshots/
+├── stickerhub-email-template/
+│   └── confirm-signup.html
+├── supabase/
+│   └── functions/
+│       └── send-email/
 ├── worker/
 │   └── test/
 ├── package.json
-├── .env.example
-└── ...
+└── .env.example
 ```
 
-See the source tree for the current client components and application modules.
+This is a selected overview, not an exhaustive listing of every application module.
 
-## ⚠️ Known limitations
+## ⚠️ Limitations and notes
 
-- A downloaded ZIP must be imported using a compatible sticker-import application; it is not directly installed by WhatsApp.
-- Audio is associated with a sticker as a separate file and is not a native WhatsApp audio sticker.
-- Advanced AI background removal is optional and is not required for the local image-editing workflow.
-- Cloud services require valid project configuration. Without Supabase configuration, the app can continue using its local-storage fallback, but remote account and database features are unavailable.
-- Free-tier quotas and provider features can change independently of this repository.
+- Exported ZIP files require a compatible third-party sticker-import application; WhatsApp does not directly install the ZIP.
+- Associated audio is stored separately and is not a native WhatsApp audio-sticker format.
+- Advanced AI background removal is optional; local image editing remains available.
+- Without Supabase configuration, the app can use its local-storage fallback, but remote account and database features are unavailable.
+- Video-link imports depend on the source platform's availability, access restrictions, and implementation.
+- Provider free-tier quotas and product features can change over time.
 
 ## 📄 License
 
-The project currently describes itself as free to use and adapt for personal projects. Review the repository's license files before redistributing or using the code in commercial products. If no formal license file is present, permissions for reuse and redistribution may be legally limited.
+The project describes itself as free to use and adapt for personal projects. Review the repository's license files before redistributing or using the code in commercial products. If no formal license file is present, reuse and redistribution permissions may be legally limited.
 
 ---
 
 <div align="center">
 
-**StickerHub** · Create something worth sharing.
+### StickerHub
 
-[Back to repository](https://github.com/vantom-404/StickerHub) · [Open an issue](https://github.com/vantom-404/StickerHub/issues)
+**Create something worth sharing.**
+
+[Live Demo](https://hub.stikora.workers.dev) · [GitHub Repository](https://github.com/vantom-404/StickerHub) · [Report an Issue](https://github.com/vantom-404/StickerHub/issues)
 
 <sub>Built with React, TypeScript, Supabase, and Cloudflare.</sub>
 
