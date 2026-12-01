@@ -87,6 +87,10 @@ Upload → AI background removal → edit → pack details. A real run recorded 
 | --- | --- |
 | ![Maker background removal](docs/screenshots/maker-background-removal.png) | ![Maker editor](docs/screenshots/maker-edit.png) |
 
+| Sound sticker — الملصق الصوتي |
+| --- |
+| <img src="docs/screenshots/sound-sticker.png" alt="Sound sticker Maker: video step with clip selection (start + duration)" width="720"> |
+
 | Mobile home — الرئيسية على الموبايل |
 | --- |
 | <img src="docs/screenshots/home-mobile.png" alt="Homepage on mobile" width="300"> |
