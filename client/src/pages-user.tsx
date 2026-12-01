@@ -4,8 +4,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-BarChart3, Check, Cloud, Download, Flag, HardDrive, Heart, LogIn, LogOut, Pencil, Plus,
-Settings2, ShieldCheck, Trash2, UploadCloud, UserPlus, Users, X,
+BarChart3, Check, Cloud, Download, Eye, Flag, HardDrive, Heart, LogIn, LogOut, Pencil, Plus,
+Search, Settings2, ShieldCheck, Sticker as StickerIcon, Trash2, UploadCloud, UserPlus, Users, X,
 } from "lucide-react";
 import { api } from "./api";
 import { FIELDS } from "./fields";
@@ -304,13 +304,20 @@ export function ProfilePage() {
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [lightbox, setLightbox] = useState<Sticker | null>(null);
 
-  const statsQ = useQuery({ queryKey: ["profile-stats"], queryFn: () => api.getProfileStats({}) });
-  const mineQ = useQuery({ queryKey: ["packs-mine"], queryFn: () => api.listPacks({ query: "", type: "all", sort: "newest", categoryId: null, scope: "mine", limit: 40 }) });
-  const favPacksQ = useQuery({ queryKey: ["packs-fav"], queryFn: () => api.listPacks({ query: "", type: "all", sort: "newest", categoryId: null, scope: "favorites", limit: 40 }), enabled: tab === "favorites" });
-  const favStickersQ = useQuery({ queryKey: ["stickers-fav"], queryFn: () => api.listStickers({ query: "", type: "all", sort: "newest", scope: "favorites", limit: 48 }), enabled: tab === "favorites" });
+  // Auth-gated queries: never fire them while logged out — the server
+  // answers 401 ("يجب تسجيل الدخول أولاً") and every failure used to pop
+  // the same toast, once per retry, on every visit to this page.
+  const statsQ = useQuery({ queryKey: ["profile-stats"], queryFn: () => api.getProfileStats({}), enabled: !!user });
+  const mineQ = useQuery({ queryKey: ["packs-mine"], queryFn: () => api.listPacks({ query: "", type: "all", sort: "newest", categoryId: null, scope: "mine", limit: 40 }), enabled: !!user });
+  const favPacksQ = useQuery({ queryKey: ["packs-fav"], queryFn: () => api.listPacks({ query: "", type: "all", sort: "newest", categoryId: null, scope: "favorites", limit: 40 }), enabled: !!user && tab === "favorites" });
+  const favStickersQ = useQuery({ queryKey: ["stickers-fav"], queryFn: () => api.listStickers({ query: "", type: "all", sort: "newest", scope: "favorites", limit: 48 }), enabled: !!user && tab === "favorites" });
 
   const saveMut = useMutation({
     mutationFn: async () => {
+      // Login-gated: the edit form is hidden while logged out, and the
+      // server rejects unauthenticated updates too — this guard keeps the
+      // call from ever firing without a session.
+      if (!user) throw new Error(t.errorGeneric);
       const avatar = avatarFile ? await fileToB64(avatarFile) : undefined;
       return api.updateProfile({ displayName: displayName.trim(), username: username.trim(), bio: bio.trim(), avatar });
     },
@@ -344,12 +351,16 @@ export function ProfilePage() {
               </div>
             )}
           </div>
-          <button type="button" className="glass-soft flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-sm font-bold" onClick={() => setEditing((v) => !v)}>
-            <Pencil size={14} /> {t.edit}
-          </button>
+          {/* Edit affordance is login-gated: no edit button (and no edit
+              form, see below) is shown while logged out. */}
+          {user && (
+            <button type="button" className="glass-soft flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-sm font-bold" onClick={() => setEditing((v) => !v)}>
+              <Pencil size={14} /> {t.edit}
+            </button>
+          )}
         </div>
 
-        {editing && (
+        {user && editing && (
           <div className="fade-up mt-5 space-y-3 border-t border-white/10 pt-5">
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="block text-sm font-bold">
@@ -434,9 +445,9 @@ export function ProfilePage() {
 /* ---------------------------------- admin ---------------------------------- */
 
 export function AdminPage() {
-  const { t, toast, confirm, categories, settings } = useApp();
+  const { t, toast, confirm, categories, settings, user, go } = useApp();
   const queryClient = useQueryClient();
-  const dashQ = useQuery({ queryKey: ["admin-dash"], queryFn: () => api.adminGetDashboard({}) });
+  const dashQ = useQuery({ queryKey: ["admin-dash"], queryFn: () => api.adminGetDashboard({}), enabled: !!user });
   const [catNameAr, setCatNameAr] = useState("");
   const [catNameEn, setCatNameEn] = useState("");
   const [catIcon, setCatIcon] = useState("sparkles");
@@ -444,6 +455,10 @@ export function AdminPage() {
   const [maxStickers, setMaxStickers] = useState(settings?.maxStickersPerPack ?? 30);
   const [maxStickerBytes, setMaxStickerBytes] = useState(settings?.maxStickerBytes ?? 2097152);
   const [maxAudioBytes, setMaxAudioBytes] = useState(settings?.maxAudioBytes ?? 5242880);
+  const [reportFilter, setReportFilter] = useState<"all" | "open" | "resolved" | "dismissed">("all");
+  const [userQuery, setUserQuery] = useState("");
+  const [banningId, setBanningId] = useState<string | null>(null);
+  const [banReasonInput, setBanReasonInput] = useState("");
 
   const reviewMut = useMutation({
     mutationFn: async (args: { packId: number; action: "publish" | "reject" | "feature" | "unfeature" }) => api.adminReviewPack(args),
@@ -475,15 +490,50 @@ export function AdminPage() {
     onSuccess: () => { queryClient.invalidateQueries(); toast(t.settingsSaved); },
     onError: (e) => toast((e as Error).message, "err"),
   });
+  const roleMut = useMutation({
+    mutationFn: async (args: { userId: string; role: "admin" | "member" }) => api.adminSetUserRole(args),
+    onSuccess: () => { queryClient.invalidateQueries(); toast(t.saved); },
+    onError: (e) => toast((e as Error).message, "err"),
+  });
+  const banMut = useMutation({
+    mutationFn: async (args: { userId: string; reason: string }) => api.adminBanUser(args),
+    onSuccess: () => { queryClient.invalidateQueries(); setBanningId(null); setBanReasonInput(""); toast(t.saved); },
+    onError: (e) => toast((e as Error).message, "err"),
+  });
+  const unbanMut = useMutation({
+    mutationFn: async (userId: string) => api.adminUnbanUser({ userId }),
+    onSuccess: () => { queryClient.invalidateQueries(); toast(t.saved); },
+    onError: (e) => toast((e as Error).message, "err"),
+  });
+  const deleteUserMut = useMutation({
+    mutationFn: async (userId: string) => api.adminDeleteUser({ userId }),
+    onSuccess: () => { queryClient.invalidateQueries(); toast(t.saved); },
+    onError: (e) => toast((e as Error).message, "err"),
+  });
 
+  if (!user) return <EmptyState text={t.adminLoginRequired} />;
   if (dashQ.isPending) return <SkeletonGrid count={4} aspect="aspect-video" />;
   if (dashQ.isError || !dashQ.data) return <EmptyState text={(dashQ.error as Error)?.message ?? t.errorGeneric} />;
   const d = dashQ.data;
+  const adminCount = d.users.filter((u) => u.role === "admin").length;
+  const filteredUsers = d.users.filter((u) => {
+    const q = userQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      u.displayName.toLowerCase().includes(q) ||
+      u.username.toLowerCase().includes(q) ||
+      (u.email ?? "").toLowerCase().includes(q)
+    );
+  });
+  const filteredReports = d.reports.filter((r) => reportFilter === "all" || r.status === reportFilter);
+  const reportStatusLabel = (s: string) =>
+    s === "open" ? t.adminFilterOpen : s === "resolved" ? t.adminFilterResolved : s === "dismissed" ? t.adminFilterDismissed : s;
   const storagePct = Math.min(100, Math.round((d.stats.storageBytes / FREE_STORAGE_BUDGET) * 100));
 
   const statCards = [
     { icon: <Users size={18} />, label: t.adminUsers, value: d.stats.users },
     { icon: <BarChart3 size={18} />, label: t.statPacks, value: d.stats.packs },
+    { icon: <StickerIcon size={18} />, label: t.statStickers, value: d.stats.stickers },
     { icon: <Check size={18} />, label: t.statusPublished, value: d.stats.publishedPacks },
     { icon: <Download size={18} />, label: t.statDownloads, value: d.stats.downloads },
     { icon: <Heart size={18} />, label: t.likes, value: d.stats.likes },
@@ -496,7 +546,7 @@ export function AdminPage() {
         <ShieldCheck className="text-[#25D366]" /> {t.adminTitle}
       </h1>
 
-      <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-7">
         {statCards.map((c, i) => (
           <div key={i} className="glass rounded-3xl p-4 text-center">
             <span className="mx-auto flex h-9 w-9 items-center justify-center rounded-xl bg-[#25D366]/15 text-[#25D366]">{c.icon}</span>
@@ -515,6 +565,9 @@ export function AdminPage() {
           </div>
           <span className="text-sm font-black">{formatBytes(d.stats.storageBytes)} / 1 GB</span>
         </div>
+        <p className="mt-2 text-xs font-bold text-[var(--dim)]">
+          {d.stats.storageSource === "real" ? t.adminStorageReal : t.adminStorageEstimated}
+        </p>
         <p className="mt-2 text-xs leading-relaxed text-[var(--dim)]">
           {storagePct >= 80
             ? "⚠ التخزين يقترب من حد الخطة المجانية — احذف الحزم القديمة أو ارفع الحدود بحذر."
@@ -522,14 +575,14 @@ export function AdminPage() {
         </p>
         <p className="mt-1 flex items-start gap-1.5 text-xs leading-relaxed text-[var(--dim)]">
           <Cloud size={13} className="mt-0.5 shrink-0" />
-          بنية صفرية التكلفة: استضافة وتخزين وقاعدة بيانات على خطط مجانية، ومعالجة الصور في المتصفح (Canvas) دون خوادم مدفوعة أو واجهات ذكاء اصطناعي مدفوعة. ملفات النشر الجاهزة (Supabase SQL + Cloudflare Pages/Workers/R2 + README) موجودة في مجلد deploy داخل المشروع.
+          بنية صفرية التكلفة: استضافة وتخزين وقاعدة بيانات على خطط مجانية، ومعالجة الصور في المتصفح (Canvas) دون خوادم مدفوعة أو واجهات ذكاء اصطناعي مدفوعة. ملفات النشر الجاهزة (SQL + Cloudflare Pages/Workers/R2 + README) موجودة في مجلد deploy داخل المشروع.
         </p>
       </div>
 
       {/* Pending review */}
       <h2 className="mb-3 mt-8 text-xl font-black">{t.adminPending} ({d.pendingPacks.length})</h2>
       {d.pendingPacks.length === 0 ? (
-        <EmptyState text={t.emptyPacks} />
+        <EmptyState text={t.adminNoPending} />
       ) : (
         <div className="space-y-2.5">
           {d.pendingPacks.map((p) => (
@@ -542,6 +595,9 @@ export function AdminPage() {
                 <p className="text-xs text-[var(--dim)]">{t.by} {p.ownerName} · {p.stickerCount} {t.stickersCount}</p>
               </div>
               <div className="flex flex-wrap gap-1.5">
+                <button type="button" className="glass-soft flex items-center gap-1 rounded-full px-3.5 py-1.5 text-xs font-bold" onClick={() => go({ name: "pack", packId: p.id })}>
+                  <Eye size={13} /> {t.adminViewPack}
+                </button>
                 <button type="button" className="btn-primary rounded-full px-3.5 py-1.5 text-xs" onClick={() => reviewMut.mutate({ packId: p.id, action: "publish" })}>{t.approve}</button>
                 <button type="button" className="rounded-full bg-[#dc2626]/85 px-3.5 py-1.5 text-xs font-bold text-white" onClick={() => reviewMut.mutate({ packId: p.id, action: "reject" })}>{t.reject}</button>
                 <button type="button" className="glass-soft rounded-full px-3.5 py-1.5 text-xs font-bold" onClick={() => reviewMut.mutate({ packId: p.id, action: p.isFeatured ? "unfeature" : "feature" })}>
@@ -560,19 +616,80 @@ export function AdminPage() {
       <div className="mt-8 grid gap-4 lg:grid-cols-2">
         {/* Users */}
         <div className="glass rounded-3xl p-5">
-          <h2 className="flex items-center gap-2 text-base font-black"><Users size={17} /> {t.adminUsers}</h2>
+          <h2 className="flex items-center gap-2 text-base font-black"><Users size={17} /> {t.adminUsers} ({d.users.length})</h2>
+          <div className="glass-soft mt-3 flex items-center gap-2 rounded-xl px-3 py-2">
+            <Search size={15} className="shrink-0 text-[var(--dim)]" />
+            <input value={userQuery} onChange={(e) => setUserQuery(e.target.value)} maxLength={100} placeholder={t.adminSearchUsers} aria-label={t.adminSearchUsers} className="w-full bg-transparent text-sm outline-none" />
+          </div>
           <div className="mt-3 space-y-2">
-            {d.users.map((u) => (
-              <div key={u.id} className="glass-soft flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm">
-                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-[#35577D] to-[#25D366] font-black text-white">{u.displayName.slice(0, 1)}</span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-bold">{u.displayName}</span>
-                  <span className="block text-xs text-[var(--dim)]">@{u.username}</span>
-                </span>
-                <span className="rounded-full bg-white/8 px-2 py-0.5 text-[11px] font-bold">{u.role}</span>
-                <span className="text-xs font-bold text-[var(--dim)]">{u.packCount} {t.packsCount}</span>
-              </div>
-            ))}
+            {filteredUsers.length === 0 && <p className="text-sm text-[var(--dim)]">—</p>}
+            {filteredUsers.map((u) => {
+              const isSelf = u.id === user?.id;
+              const lastAdmin = u.role === "admin" && adminCount <= 1;
+              return (
+                <div key={u.id} className="glass-soft rounded-2xl px-3.5 py-2.5 text-sm">
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#35577D] to-[#25D366] font-black text-white">{u.displayName.slice(0, 1)}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-bold">{u.displayName}</span>
+                      <span className="block truncate text-xs text-[var(--dim)]" dir="ltr">@{u.username}{u.email ? ` · ${u.email}` : ""}</span>
+                      <span className="block text-xs text-[var(--dim)]">{t.adminJoined} {new Date(u.createdAt).toLocaleDateString()} · {u.packCount} {t.packsCount}</span>
+                      {u.banned && (
+                        <span className="mt-1 block text-xs font-bold text-[#f87171]">
+                          {t.adminBanned}{u.bannedUntil ? ` · ${t.adminBannedUntil} ${new Date(u.bannedUntil).toLocaleDateString()}` : ""}
+                          {u.banReason ? ` — ${t.adminBanReason}: ${u.banReason}` : ""}
+                        </span>
+                      )}
+                    </span>
+                    <span className="shrink-0 rounded-full bg-white/8 px-2 py-0.5 text-[11px] font-bold">{u.role === "admin" ? t.adminRoleAdmin : t.adminRoleMember}</span>
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {u.role === "admin" ? (
+                      <button type="button" className="glass-soft rounded-full px-3 py-1 text-xs font-bold" disabled={isSelf || lastAdmin || roleMut.isPending}
+                        title={isSelf ? t.adminDemoteSelf : lastAdmin ? t.adminDemoteLast : undefined}
+                        onClick={async () => { if (await confirm(t.adminRoleConfirm)) roleMut.mutate({ userId: u.id, role: "member" }); }}>
+                        {t.adminDemote}
+                      </button>
+                    ) : (
+                      <button type="button" className="glass-soft rounded-full px-3 py-1 text-xs font-bold" disabled={roleMut.isPending}
+                        onClick={async () => { if (await confirm(t.adminRoleConfirm)) roleMut.mutate({ userId: u.id, role: "admin" }); }}>
+                        {t.adminPromote}
+                      </button>
+                    )}
+                    {u.banned ? (
+                      <button type="button" className="rounded-full bg-[#25D366]/85 px-3 py-1 text-xs font-bold text-[#04150a]" disabled={unbanMut.isPending}
+                        onClick={() => unbanMut.mutate(u.id)}>
+                        {t.adminUnban}
+                      </button>
+                    ) : (
+                      <button type="button" className="rounded-full bg-[#FFC531]/85 px-3 py-1 text-xs font-bold text-[#231a00]" disabled={isSelf || banMut.isPending}
+                        title={isSelf ? t.adminBanSelf : undefined}
+                        onClick={() => { setBanningId(u.id); setBanReasonInput(""); }}>
+                        {t.adminBan}
+                      </button>
+                    )}
+                    <button type="button" aria-label={t.adminDeleteUser} className="glass-soft flex h-8 w-8 items-center justify-center rounded-full text-[#f87171]"
+                      disabled={isSelf || lastAdmin || deleteUserMut.isPending}
+                      title={isSelf ? t.adminDeleteSelf : lastAdmin ? t.adminDeleteLast : undefined}
+                      onClick={async () => { if (await confirm(t.adminDeleteUserConfirm)) deleteUserMut.mutate(u.id); }}>
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                  {banningId === u.id && (
+                    <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-white/10 pt-2">
+                      <input value={banReasonInput} onChange={(e) => setBanReasonInput(e.target.value)} maxLength={200} placeholder={t.adminBanReasonPh} aria-label={t.adminBanReason} className="glass-soft min-w-0 flex-1 rounded-xl px-3 py-2 text-sm outline-none" />
+                      <button type="button" className="rounded-full bg-[#dc2626]/85 px-4 py-2 text-xs font-bold text-white" disabled={banMut.isPending}
+                        onClick={() => banMut.mutate({ userId: u.id, reason: banReasonInput.trim() })}>
+                        {t.adminBanConfirm}
+                      </button>
+                      <button type="button" className="glass-soft rounded-full px-4 py-2 text-xs font-bold" onClick={() => { setBanningId(null); setBanReasonInput(""); }}>
+                        {t.cancel}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
           <h2 className="mt-6 flex items-center gap-2 text-base font-black"><BarChart3 size={17} /> {t.adminActivity}</h2>
           <div className="mt-3 space-y-1.5">
@@ -590,12 +707,20 @@ export function AdminPage() {
         <div className="space-y-4">
           <div className="glass rounded-3xl p-5">
             <h2 className="flex items-center gap-2 text-base font-black"><Flag size={17} /> {t.adminReports}</h2>
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {(["all", "open", "resolved", "dismissed"] as const).map((f) => (
+                <button key={f} type="button" className={`rounded-full px-3 py-1 text-xs font-bold ${reportFilter === f ? "btn-primary" : "glass-soft"}`}
+                  onClick={() => setReportFilter(f)}>
+                  {f === "all" ? t.adminFilterAll : f === "open" ? t.adminFilterOpen : f === "resolved" ? t.adminFilterResolved : t.adminFilterDismissed}
+                </button>
+              ))}
+            </div>
             <div className="mt-3 space-y-2">
-              {d.reports.length === 0 && <p className="text-sm text-[var(--dim)]">—</p>}
-              {d.reports.map((r) => (
+              {filteredReports.length === 0 && <p className="text-sm text-[var(--dim)]">—</p>}
+              {filteredReports.map((r) => (
                 <div key={r.id} className="glass-soft rounded-2xl px-3.5 py-2.5 text-sm">
                   <p className="font-bold">{r.reason}</p>
-                  <p className="mt-0.5 text-xs text-[var(--dim)]">{r.packName ?? ""} · {r.status} · {new Date(r.createdAt).toLocaleDateString()}</p>
+                  <p className="mt-0.5 text-xs text-[var(--dim)]">{r.packName ?? ""} · {reportStatusLabel(r.status)} · {new Date(r.createdAt).toLocaleDateString()}</p>
                   {r.status === "open" && (
                     <div className="mt-2 flex gap-1.5">
                       <button type="button" className="btn-primary rounded-full px-3 py-1 text-xs" onClick={() => reportMut.mutate({ reportId: r.id, status: "resolved" })}>{t.resolve}</button>

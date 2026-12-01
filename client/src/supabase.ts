@@ -237,7 +237,7 @@ export async function createCloudPack(args: {
   status: "draft" | "published";
 }): Promise<number> {
   const sb = await getSupabase();
-  if (!sb) throw new Error("Supabase is not configured");
+  if (!sb) throw new Error("Cloud storage is not configured");
   const { data, error } = await sb
     .from("sticker_packs")
     .insert({ owner_id: args.ownerId, name: args.name, description: args.description, status: args.status })
@@ -249,14 +249,14 @@ export async function createCloudPack(args: {
 
 export async function updateCloudPackStatus(packId: number, status: "draft" | "published"): Promise<void> {
   const sb = await getSupabase();
-  if (!sb) throw new Error("Supabase is not configured");
+  if (!sb) throw new Error("Cloud storage is not configured");
   const { error } = await sb.from("sticker_packs").update({ status }).eq("id", packId);
   if (error) throw new Error(error.message);
 }
 
 export async function deleteCloudPack(packId: number): Promise<void> {
   const sb = await getSupabase();
-  if (!sb) throw new Error("Supabase is not configured");
+  if (!sb) throw new Error("Cloud storage is not configured");
   const { error } = await sb.from("sticker_packs").delete().eq("id", packId);
   if (error) throw new Error(error.message);
 }
@@ -281,7 +281,7 @@ export async function uploadCloudSticker(args: {
   sortOrder: number;
 }): Promise<CloudSticker> {
   const sb = await getSupabase();
-  if (!sb) throw new Error("Supabase is not configured");
+  if (!sb) throw new Error("Cloud storage is not configured");
   const ext = extFor(args.blob.type, "webp");
   const objectKey = `${args.userId}/${args.packId}/${Date.now()}-${args.sortOrder}.${ext}`;
   const up = await sb.storage.from("sticker-images").upload(objectKey, args.blob, {
@@ -322,7 +322,7 @@ export async function uploadCloudSticker(args: {
 /** Upload a pack ZIP to the sticker-packs bucket and record it on the pack. */
 export async function uploadCloudPackZip(args: { userId: string; packId: number; zip: Blob }): Promise<string> {
   const sb = await getSupabase();
-  if (!sb) throw new Error("Supabase is not configured");
+  if (!sb) throw new Error("Cloud storage is not configured");
   const objectKey = `${args.userId}/${args.packId}/pack.zip`;
   const up = await sb.storage.from("sticker-packs").upload(objectKey, args.zip, {
     contentType: "application/zip",
@@ -341,7 +341,7 @@ export async function uploadCloudPackZip(args: { userId: string; packId: number;
 /** Upload an avatar to the user-avatars bucket and save it on the profile. */
 export async function uploadCloudAvatar(args: { userId: string; file: File }): Promise<string> {
   const sb = await getSupabase();
-  if (!sb) throw new Error("Supabase is not configured");
+  if (!sb) throw new Error("Cloud storage is not configured");
   const ext = extFor(args.file.type, "png");
   const objectKey = `${args.userId}/avatar.${ext}`;
   const up = await sb.storage.from("user-avatars").upload(objectKey, args.file, {
@@ -357,7 +357,7 @@ export async function uploadCloudAvatar(args: { userId: string; file: File }): P
 
 export async function toggleCloudFavorite(args: { userId: string; packId: number }): Promise<boolean> {
   const sb = await getSupabase();
-  if (!sb) throw new Error("Supabase is not configured");
+  if (!sb) throw new Error("Cloud storage is not configured");
   const existing = await sb
     .from("favorites")
     .select("id")

@@ -56,6 +56,7 @@ export async function verifyToken(
       id: u.id,
       email: u.email ?? undefined,
       user_metadata: (u.user_metadata ?? {}) as Record<string, unknown>,
+      banned_until: (u as { banned_until?: string | null }).banned_until ?? null,
     };
   } catch {
     return null;

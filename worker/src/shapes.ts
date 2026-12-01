@@ -214,6 +214,16 @@ export const requestSchemas = {
     icon: z.string().max(30).default("sparkles"),
   }),
   adminDeleteCategory: z.object({ id: z.number().int().positive() }),
+  adminSetUserRole: z.object({
+    userId: z.string().uuid(),
+    role: z.enum(["admin", "member"]),
+  }),
+  adminBanUser: z.object({
+    userId: z.string().uuid(),
+    reason: z.string().trim().max(200).default(""),
+  }),
+  adminUnbanUser: z.object({ userId: z.string().uuid() }),
+  adminDeleteUser: z.object({ userId: z.string().uuid() }),
   adminUpdateSettings: z.object({
     maxStickersPerPack: z.number().int().min(3).max(100),
     maxStickerBytes: z.number().int().min(102400).max(10485760),
@@ -303,6 +313,7 @@ export const responseSchemas = {
       likes: z.number(),
       openReports: z.number(),
       storageBytes: z.number(),
+      storageSource: z.enum(["real", "metadata"]),
     }),
     pendingPacks: z.array(packSummaryShape),
     users: z.array(
@@ -312,6 +323,11 @@ export const responseSchemas = {
         username: z.string(),
         role: z.string(),
         packCount: z.number(),
+        email: z.string().nullable(),
+        createdAt: z.string(),
+        banned: z.boolean(),
+        bannedUntil: z.string().nullable(),
+        banReason: z.string().nullable(),
       }),
     ),
     reports: z.array(
@@ -338,5 +354,9 @@ export const responseSchemas = {
   adminResolveReport: okResponse,
   adminSaveCategory: okResponse,
   adminDeleteCategory: okResponse,
+  adminSetUserRole: okResponse,
+  adminBanUser: okResponse,
+  adminUnbanUser: okResponse,
+  adminDeleteUser: okResponse,
   adminUpdateSettings: okResponse,
 } as const;

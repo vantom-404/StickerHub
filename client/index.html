@@ -1,16 +1,90 @@
 <!doctype html>
-<html lang="en">
+<html lang="ar" dir="rtl">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
     <meta name="color-scheme" content="light dark" />
-    <!-- Empty inline icon: stops the browser fetching /favicon.ico, which
-         lives outside the space's routes and fails auth. -->
-    <link rel="icon" href="data:," />
-    <title>StickerHub</title>
+    <meta name="theme-color" content="#0B1020" />
+    <meta name="robots" content="index, follow" />
+    <title>StickerHub – WhatsApp Stickers Maker &amp; Packs</title>
+    <meta name="description" content="أنشئ حزم ملصقات واتساب وشاركها مجاناً — صانع ملصقات، معرض أعضاء، وتنزيل مباشر. Create, organize and share WhatsApp sticker packs for free." />
+    <link rel="canonical" href="https://hub.stikora.workers.dev/" />
+    <link rel="alternate" hreflang="x-default" href="https://hub.stikora.workers.dev/" />
+    <link rel="alternate" hreflang="ar" href="https://hub.stikora.workers.dev/" />
+    <link rel="alternate" hreflang="en" href="https://hub.stikora.workers.dev/?lang=en" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="StickerHub" />
+    <meta property="og:title" content="StickerHub – WhatsApp Stickers Maker &amp; Packs" />
+    <meta property="og:description" content="أنشئ حزم ملصقات واتساب وشاركها مجاناً — صانع ملصقات، معرض أعضاء، وتنزيل مباشر. Create, organize and share WhatsApp sticker packs for free." />
+    <meta property="og:url" content="https://hub.stikora.workers.dev/" />
+    <meta property="og:image" content="https://hub.stikora.workers.dev/icons/icon-512x512.png" />
+    <meta property="og:image:width" content="512" />
+    <meta property="og:image:height" content="512" />
+    <meta property="og:locale" content="ar_AR" />
+    <meta property="og:locale:alternate" content="en_US" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="StickerHub – WhatsApp Stickers Maker &amp; Packs" />
+    <meta name="twitter:description" content="أنشئ حزم ملصقات واتساب وشاركها مجاناً — صانع ملصقات، معرض أعضاء، وتنزيل مباشر. Create, organize and share WhatsApp sticker packs for free." />
+    <meta name="twitter:image" content="https://hub.stikora.workers.dev/icons/icon-512x512.png" />
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "WebSite",
+          "name": "StickerHub",
+          "alternateName": "StickerHub – WhatsApp Stickers Maker & Packs",
+          "url": "https://hub.stikora.workers.dev/",
+          "inLanguage": ["ar", "en"]
+        },
+        {
+          "@type": "Organization",
+          "name": "StickerHub",
+          "url": "https://hub.stikora.workers.dev/",
+          "logo": "https://hub.stikora.workers.dev/icons/icon-512x512.png"
+        }
+      ]
+    }
+    </script>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <style>
+      /* Splash screen: shown while the app loads, removed once React mounts. */
+      #splash { position: fixed; inset: 0; z-index: 9999; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: #0B1020; transition: opacity .45s ease; }
+      #splash.hide { opacity: 0; pointer-events: none; }
+      #splash img { width: 120px; height: 120px; border-radius: 28px; animation: splash-pulse 1.6s ease-in-out infinite; }
+      #splash .name { color: #F8FAFC; font: 800 26px/1.2 system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing: .5px; }
+      @keyframes splash-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.05); } }
+    </style>
     <script src="./src/main.tsx" type="module"></script>
   </head>
   <body>
+    <div id="splash">
+      <img src="/icons/icon-192x192.png" alt="StickerHub" width="120" height="120" />
+      <div class="name">StickerHub</div>
+    </div>
     <div id="root"></div>
+    <script>
+      // Hide the splash once React has mounted content into #root.
+      (function () {
+        var splash = document.getElementById("splash");
+        var root = document.getElementById("root");
+        if (!splash || !root) return;
+        var done = false;
+        function hide() {
+          if (done) return; done = true;
+          splash.classList.add("hide");
+          setTimeout(function () { if (splash.parentNode) splash.parentNode.removeChild(splash); }, 500);
+        }
+        if (root.childNodes.length > 0) { hide(); return; }
+        var obs = new MutationObserver(function () { if (root.childNodes.length > 0) { obs.disconnect(); hide(); } });
+        obs.observe(root, { childList: true });
+        window.addEventListener("load", function () { if (root.childNodes.length > 0) { obs.disconnect(); hide(); } });
+      })();
+    </script>
   </body>
 </html>

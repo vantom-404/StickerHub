@@ -25,7 +25,17 @@ export function getBearerToken(request: Request): string | null {
 
 export function requireUserId(auth: RequestAuth): string {
   if (!auth.user) throw unauthorized();
+  assertNotBanned(auth.user);
   return auth.user.id;
+}
+
+/** A banned user (ban not yet expired) gets 403 on authenticated actions.
+ *  Reads stay public — a banned user can still browse, just not act. */
+export function assertNotBanned(user: AuthUser): void {
+  const until = user.banned_until;
+  if (until && new Date(until).getTime() > Date.now()) {
+    throw new ApiError(403, "تم حظر حسابك — تواصل مع الإدارة");
+  }
 }
 
 /** Read one profile row (public select policy). Returns null when missing. */
@@ -88,6 +98,18 @@ export async function getOwnProfile(
   };
 }
 
+/** Message shown when an admin action runs while the service-role key is
+ *  missing/invalid: the dashboard must fail loudly, never render a fake-empty
+ *  shell or claim a silent success. */
+export const SERVICE_UNAVAILABLE_MESSAGE = "خدمة الإدارة غير مفعّلة — مفتاح الخدمة غير مضبوط";
+
+/** Probe whether the service client works (one cheap categories read).
+ *  Throws a 503 when the service-role key is dead. */
+export async function assertServiceAvailable(service: SupabaseClient): Promise<void> {
+  const { error } = await service.from("categories").select("id").limit(1);
+  if (error) throw new ApiError(503, SERVICE_UNAVAILABLE_MESSAGE);
+}
+
 /** Require an admin: verified user whose profiles.role is 'admin'.
  *  The role is read server-side (service client); never trust the client. */
 export async function requireAdmin(
@@ -98,14 +120,18 @@ export async function requireAdmin(
 ): Promise<ProfileRow> {
   const userId = requireUserId(auth);
   const profile = await fetchProfile(service, userId);
-  if (!profile) {
-    // Fall back to the anon client once (profiles are publicly readable).
-    const viaAnon = await fetchProfile(anon, userId);
-    if (viaAnon?.role === "admin") return viaAnon;
-    throw new ApiError(403, adminOnlyMessage);
+  if (profile) {
+    if (profile.role !== "admin") throw new ApiError(403, adminOnlyMessage);
+    return profile;
   }
-  if (profile.role !== "admin") throw new ApiError(403, adminOnlyMessage);
-  return profile;
+  // Service read failed (key missing/invalid, or the row does not exist yet).
+  // Fall back to the anon client once (profiles are publicly readable) to
+  // tell "not admin" (403) from "service unavailable" (503): a genuine admin
+  // with a dead service client gets the honest 503 instead of a fake-empty
+  // dashboard or a silent success downstream.
+  const viaAnon = await fetchProfile(anon, userId);
+  if (viaAnon?.role === "admin") throw new ApiError(503, SERVICE_UNAVAILABLE_MESSAGE);
+  throw new ApiError(403, adminOnlyMessage);
 }
 
 /** Owner-or-admin check for a pack. Returns "owner" | "admin", or throws. */

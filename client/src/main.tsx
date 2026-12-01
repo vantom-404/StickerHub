@@ -8,7 +8,18 @@ import "./theme.css";
 // and a plain `<div id="root">` mount point. The outer `stickerhub-root`
 // div carries the safe-area / viewport rules in theme.css that the host
 // styles used to provide.
-const queryClient = new QueryClient();
+// No retries for "must log in" failures: a logged-out query would otherwise
+// retry 3x and show the same error toast once per attempt.
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      retry: (failureCount, error) =>
+        error instanceof Error && error.message === "يجب تسجيل الدخول أولاً"
+          ? false
+          : failureCount < 3,
+    },
+  },
+});
 
 const rootEl = document.getElementById("root");
 if (!rootEl) {

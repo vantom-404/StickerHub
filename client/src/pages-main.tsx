@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Cloud, Download, Heart, Search, Sparkles, TrendingUp, Users, Wand2 } from "lucide-react";
+import { Cloud, Download, Heart, Search, Sparkles, TrendingUp, Users, Volume2, Wand2 } from "lucide-react";
 import { api } from "./api";
 import { FIELDS } from "./fields";
 import { useApp, type Sticker } from "./lib";
@@ -311,13 +311,21 @@ type ExploreType = "all" | "static" | "animated" | "audio";
 type ExploreSort = "newest" | "popular" | "liked";
 
 export function ExplorePage({ initialCategoryId, initialQuery }: { initialCategoryId?: number | null; initialQuery?: string }) {
-  const { t, categories, lang } = useApp();
+  const { t, go, categories, lang } = useApp();
   const [view, setView] = useState<"packs" | "stickers">("packs");
   const [query, setQuery] = useState(initialQuery ?? "");
   const [type, setType] = useState<ExploreType>("all");
   const [sort, setSort] = useState<ExploreSort>("newest");
   const [categoryId, setCategoryId] = useState<number | null>(initialCategoryId ?? null);
   const [lightbox, setLightbox] = useState<Sticker | null>(null);
+
+  // The "ملصقات صوتية" category has no sound packs: WhatsApp makes sound
+  // stickers itself from a video. Surface the Maker's sound step here
+  // instead of a fake sound-pack listing.
+  const audioCategory = categories.find(
+    (c) => c.nameAr === "ملصقات صوتية" || c.nameEn.toLowerCase().includes("sound"),
+  );
+  const isAudioCategory = audioCategory != null && categoryId === audioCategory.id;
 
   const packsQ = useQuery({
     queryKey: ["packs", query, type, sort, categoryId],
@@ -393,6 +401,21 @@ export function ExplorePage({ initialCategoryId, initialQuery }: { initialCatego
           <option value="liked">{t.sortLiked}</option>
         </select>
       </div>
+
+      {isAudioCategory && (
+        <div className="glass mt-5 flex flex-col gap-3 rounded-3xl p-5 sm:flex-row sm:items-center">
+          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#25D366]/15 text-[#25D366]">
+            <Volume2 size={24} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <h2 className="text-base font-black">{t.soundCategoryTitle}</h2>
+            <p className="mt-1 text-sm leading-relaxed text-[var(--dim)]">{t.soundCategoryText}</p>
+          </div>
+          <button type="button" className="btn-primary shrink-0 rounded-full px-5 py-2.5 text-sm" onClick={() => go({ name: "maker", sound: true })}>
+            {t.soundCategoryCta}
+          </button>
+        </div>
+      )}
 
       <div className="mt-6">
         {view === "packs" && (

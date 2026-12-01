@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
 ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, ClipboardPaste, Download, Eraser, Eye,
-ImagePlus, Layers, Redo2, Save, Send, Sparkles, Trash2, Undo2, Wand2, X,
+ImagePlus, Layers, Redo2, Save, Send, Sparkles, Trash2, Undo2, Volume2, Wand2, X,
 } from "lucide-react";
 import { api } from "./api";
 import { FIELDS } from "./fields";
@@ -16,6 +16,7 @@ fileToB64, formatBytes, loadImage, renderSticker, shareFiles, trimCanvas, useApp
 type StickerStyle, type TextLayer,
 } from "./lib";
 import { ImporterApps } from "./components";
+import { SoundStickerMaker } from "./SoundMaker";
 
 
 interface Snapshot {
@@ -48,9 +49,14 @@ let layerSeq = 1;
 const EMOJIS = ["😂", "❤️", "🔥", "😍", "👏", "😮", "🤣", "🥰", "😎", "💯", "✨", "🎉"];
 
 export function MakerPage() {
-  const { t, go, toast, categories, lang, settings } = useApp();
+  const { t, go, toast, categories, lang, settings, route } = useApp();
   const queryClient = useQueryClient();
   const maxCount = settings?.maxStickersPerPack ?? 30;
+
+  // Sound-sticker mode: opened from the "ملصقات صوتية" category or the
+  // toggle below. The pack wizard stays untouched behind it.
+  const [soundMode, setSoundMode] = useState(() => route.name === "maker" && !!route.sound);
+  useEffect(() => { if (route.name === "maker" && route.sound) setSoundMode(true); }, [route]);
 
   const [step, setStep] = useState<number>(() => Number(localStorage.getItem("sh-maker-step") ?? 1) || 1);
   const [items, setItems] = useState<MakerItem[]>([]);
@@ -392,6 +398,29 @@ export function MakerPage() {
       </h1>
       <p className="mt-1 text-sm text-[var(--dim)]">{t.makerSubtitle}</p>
 
+      {/* Mode toggle: pack wizard vs sound sticker */}
+      <div className="mt-4 flex gap-2">
+        <button
+          type="button"
+          onClick={() => setSoundMode(false)}
+          className={`flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-bold transition ${!soundMode ? "btn-primary" : "glass-soft"}`}
+        >
+          <Wand2 size={15} /> {t.soundModePack}
+        </button>
+        <button
+          type="button"
+          onClick={() => setSoundMode(true)}
+          className={`flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-bold transition ${soundMode ? "btn-primary" : "glass-soft"}`}
+        >
+          <Volume2 size={15} /> {t.soundModeSound}
+        </button>
+      </div>
+
+      {soundMode ? (
+        <div className="mt-5"><SoundStickerMaker /></div>
+      ) : (
+        <>
+
       {/* Progress */}
       <div className="mt-6">
         <div className="flex items-center gap-1.5">
@@ -721,6 +750,8 @@ export function MakerPage() {
           {t.next} {lang === "ar" ? <ChevronLeft size={16} /> : <ChevronRight size={16} />}
         </button>
       </div>
+      </>
+      )}
     </div>
   );
 }

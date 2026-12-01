@@ -20,6 +20,8 @@ export interface AuthUser {
   id: string;
   email?: string;
   user_metadata?: Record<string, unknown>;
+  /** ISO timestamp until which the user is banned (Auth Admin API), or null. */
+  banned_until?: string | null;
 }
 
 export interface ProfileRow {

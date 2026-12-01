@@ -260,6 +260,29 @@ StickerHub includes deployment guidance for the following services:
 
 For the complete service-specific instructions, limits, and configuration notes, see **[`deploy/README.md`](deploy/README.md)**.
 
+### Confirmation emails — branded template via the Send Email hook
+
+Supabase's free plan locks the dashboard email-template editor, so
+StickerHub sends its branded Arabic confirmation email through a Supabase
+Auth **Send Email hook** instead of the built-in templates:
+
+- Hook code: [`supabase/functions/send-email/`](supabase/functions/send-email/)
+  (Edge Function, Gmail SMTP). Branded template:
+  [`stickerhub-email-template/confirm-signup.html`](stickerhub-email-template/confirm-signup.html).
+- Secrets (Edge Functions → Secrets, never in code): `GMAIL_USER`,
+  `GMAIL_APP_PASSWORD`, `SEND_EMAIL_HOOK_SECRET`.
+- Setup: deploy the function with JWT verification **off**, then enable the
+  Send Email hook in Authentication → Hooks. Full steps:
+  [`supabase/functions/send-email/README.md`](supabase/functions/send-email/README.md).
+
+> **Free alternative to Pro/custom SMTP:** the Send Email hook is
+> available on the Free plan, so this is the way to send branded
+> confirmation emails without a Pro subscription or a custom SMTP
+> provider. If you later upgrade to Pro (or configure custom SMTP in the
+> dashboard), you can use Supabase's built-in custom-SMTP path instead
+> and remove the hook.
+
+
 ## 💸 Free-tier considerations
 
 The repository includes a deployment path intended to use free service tiers. Free-tier availability and quotas are controlled by the providers and may change.

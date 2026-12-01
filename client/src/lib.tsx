@@ -17,7 +17,7 @@ export type Route =
   | { name: "gallery" }
   | { name: "pack"; packId: number }
   | { name: "upload" }
-  | { name: "maker" }
+  | { name: "maker"; sound?: boolean }
   | { name: "categories" }
   | { name: "profile" }
   | { name: "admin" };
@@ -64,7 +64,13 @@ export function AppProvider({
   categories: Category[];
   settings: Settings | null;
 }) {
-  const [lang, setLangState] = useState<Lang>(() => (localStorage.getItem("sh-lang") as Lang) || "ar");
+  // Language: ?lang=ar|en in the URL wins (so the hreflang alternate URLs
+  // are real), then the saved preference, then Arabic by default.
+  const [lang, setLangState] = useState<Lang>(() => {
+    const param = new URLSearchParams(window.location.search).get("lang");
+    if (param === "ar" || param === "en") return param;
+    return (localStorage.getItem("sh-lang") as Lang) || "ar";
+  });
   const [route, setRoute] = useState<Route>({ name: "home" });
   const [toasts, setToasts] = useState<Toast[]>([]);
   const confirmRef = useRef<{ resolve: (v: boolean) => void; text: string } | null>(null);
@@ -82,7 +88,8 @@ export function AppProvider({
 
   const toast = useCallback((text: string, kind: "ok" | "err" = "ok") => {
     const id = Date.now() + Math.random();
-    setToasts((prev) => [...prev, { id, text, kind }]);
+    // Don't stack the same message twice while it's still visible.
+    setToasts((prev) => (prev.some((x) => x.text === text && x.kind === kind) ? prev : [...prev, { id, text, kind }]));
     setTimeout(() => setToasts((prev) => prev.filter((x) => x.id !== id)), 3400);
   }, []);
 

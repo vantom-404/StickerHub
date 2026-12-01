@@ -15,6 +15,7 @@
 
 import { actions, type ActionCtx } from "./actions";
 import { getBearerToken, type RequestAuth } from "./auth";
+import { handleLinkVideo, handleResolveLink } from "./linkimport";
 import { requestSchemas, responseSchemas, type ActionName } from "./shapes";
 import { createClients, verifyToken } from "./supabase";
 import { extForMime, randomSuffix } from "./storage";
@@ -49,7 +50,7 @@ function supabaseConfigured(env: Env): boolean {
 
 async function handleAction(request: Request, env: Env, actionName: string): Promise<Response> {
   if (!supabaseConfigured(env)) {
-    return json({ error: "Supabase غير مضبوط — اضبط SUPABASE_URL و SUPABASE_PUBLISHABLE_KEY" }, 503);
+    return json({ error: "التخزين السحابي غير مضبوط — اضبط متغيرات البيئة" }, 503);
   }
   const action = (actions as Record<string, unknown>)[actionName] as
     | ((ctx: ActionCtx, args: never) => Promise<unknown>)
@@ -91,12 +92,16 @@ async function handleAction(request: Request, env: Env, actionName: string): Pro
 
 async function handlePresign(request: Request, env: Env): Promise<Response> {
   if (!supabaseConfigured(env)) {
-    return json({ error: "Supabase غير مضبوط — اضبط SUPABASE_URL و SUPABASE_PUBLISHABLE_KEY" }, 503);
+    return json({ error: "التخزين السحابي غير مضبوط — اضبط متغيرات البيئة" }, 503);
   }
   const token = getBearerToken(request);
   const clients = createClients(env, token);
   const user = await verifyToken(clients.anon, token);
   if (!user) return json({ error: "يجب تسجيل الدخول أولاً" }, 401);
+  // Banned users cannot upload (same 403 as the authenticated actions).
+  if (user.banned_until && new Date(user.banned_until).getTime() > Date.now()) {
+    return json({ error: "تم حظر حسابك — تواصل مع الإدارة" }, 403);
+  }
   let body: { contentType?: unknown; size?: unknown } | null = null;
   try {
     body = (await request.json()) as { contentType?: unknown; size?: unknown } | null;
@@ -164,6 +169,15 @@ export default {
     }
     if (url.pathname === "/api/presign" && request.method === "POST") {
       return handlePresign(request, env);
+    }
+    // v15: public-video link import for the sound-sticker Maker.
+    // resolveLink finds a direct video file URL; linkVideo proxies the
+    // bytes with CORS so the browser can download them.
+    if (url.pathname === "/api/resolveLink" && request.method === "GET") {
+      return handleResolveLink(request);
+    }
+    if (url.pathname === "/api/linkVideo" && request.method === "GET") {
+      return handleLinkVideo(request);
     }
     if (url.pathname.startsWith("/files/") && request.method === "GET") {
       return handleFiles(env, url.pathname);

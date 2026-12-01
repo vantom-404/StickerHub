@@ -33,7 +33,7 @@ import {
   type ReportRow,
   type StickerRow,
 } from "./types";
-import { fetchProfile, getOwnProfile, requireAdmin, requirePackAccess, requireUserId, type RequestAuth } from "./auth";
+import { assertNotBanned, assertServiceAvailable, fetchProfile, getOwnProfile, requireAdmin, requirePackAccess, requireUserId, type RequestAuth } from "./auth";
 import { decodeBase64, extForMime, getSettings, randomSuffix, saveSettings, uploadFile } from "./storage";
 import { throwIfError } from "./supabase";
 
@@ -1084,6 +1084,8 @@ export const actions: Record<ActionName, Handler> = {
 
   recordDownload: handler("recordDownload", async (ctx, args) => {
     // Anonymous downloads allowed: user_id = auth.uid() or null.
+    // A banned (but still signed-in) user may not record downloads either.
+    if (ctx.auth.user) assertNotBanned(ctx.auth.user);
     const userId = ctx.auth.user?.id ?? null;
     const { error } = await ctx.anon.from("downloads").insert({
       user_id: userId,
@@ -1130,6 +1132,10 @@ export const actions: Record<ActionName, Handler> = {
 
   adminGetDashboard: handler("adminGetDashboard", async (ctx) => {
     const admin = await requireAdmin(ctx.anon, ctx.service, ctx.auth, "هذه الصفحة للإدارة فقط");
+    // Fail loudly when the service client is dead: without this the queries
+    // below all return null and the dashboard renders a convincing empty
+    // shell (all zeros) instead of an honest error.
+    await assertServiceAvailable(ctx.service);
     const { data: userData } = await ctx.service.from("profiles").select("id");
     const { data: packData } = await ctx.service.from("sticker_packs").select("id, status");
     const { data: stickerData } = await ctx.service.from("stickers").select("id, size_bytes");
@@ -1145,22 +1151,58 @@ export const actions: Record<ActionName, Handler> = {
       .order("id", { ascending: false });
     const { data: allUsers } = await ctx.service
       .from("profiles")
-      .select("id, display_name, username, role")
+      .select("*")
       .order("id", { ascending: true });
-    const userList = [];
-    for (const u of (Array.isArray(allUsers) ? allUsers : []) as ProfileRow[]) {
-      const { data: pcData } = await ctx.service
-        .from("sticker_packs")
-        .select("id")
-        .eq("owner_id", u.id);
-      userList.push({
+    // Auth data (email, join date, ban state) comes from the Auth Admin API
+    // — profiles has no email column. Best-effort: if the list call fails,
+    // the dashboard still renders with nulls. Paginated until every
+    // profile id is covered (cap 10 pages x 100 users).
+    const authById = new Map<string, { email: string | null; createdAt: string; bannedUntil: string | null }>();
+    try {
+      const profileIds = new Set(((Array.isArray(allUsers) ? allUsers : []) as ProfileRow[]).map((u) => u.id));
+      for (let page = 1; page <= 10; page++) {
+        const { data: pageData, error: pageError } = await ctx.service.auth.admin.listUsers({ page, perPage: 100 });
+        if (pageError || !pageData?.users) break;
+        for (const au of pageData.users) {
+          authById.set(au.id, {
+            email: au.email ?? null,
+            createdAt: au.created_at,
+            bannedUntil: (au as { banned_until?: string | null }).banned_until ?? null,
+          });
+        }
+        if (profileIds.size > 0 && [...profileIds].every((id) => authById.has(id))) break;
+        if (pageData.users.length < 100) break;
+      }
+    } catch {
+      // Ignore: dashboard falls back to profile data only.
+    }
+    // One query for every user's pack count (was one query per user).
+    const { data: allPackOwners } = await ctx.service.from("sticker_packs").select("owner_id");
+    const packCountByOwner = new Map<string, number>();
+    for (const row of (Array.isArray(allPackOwners) ? allPackOwners : []) as Array<{ owner_id: string }>) {
+      packCountByOwner.set(row.owner_id, (packCountByOwner.get(row.owner_id) ?? 0) + 1);
+    }
+    const userList = ((Array.isArray(allUsers) ? allUsers : []) as ProfileRow[]).map((u) => {
+      const au = authById.get(u.id);
+      const bannedUntil = au?.bannedUntil ?? null;
+      const authBanned = bannedUntil != null && new Date(bannedUntil).getTime() > Date.now();
+      // Mirror columns (banned / ban_reason) exist only after the
+      // deploy/supabase-admin-moderation.sql migration is run; until then
+      // they read as undefined and Auth is the source of truth.
+      const mirror = u as ProfileRow & { banned?: boolean | null; ban_reason?: string | null };
+      return {
         id: u.id,
         displayName: u.display_name,
         username: u.username,
         role: u.role,
-        packCount: Array.isArray(pcData) ? pcData.length : 0,
-      });
-    }
+        packCount: packCountByOwner.get(u.id) ?? 0,
+        email: au?.email ?? null,
+        createdAt: au?.createdAt ?? u.created_at,
+        banned: authBanned || mirror.banned === true,
+        bannedUntil,
+        banReason: mirror.ban_reason ?? null,
+      };
+    });
     const { data: reportRows } = await ctx.service
       .from("reports")
       .select("*")
@@ -1171,36 +1213,48 @@ export const actions: Record<ActionName, Handler> = {
       .select("*")
       .order("id", { ascending: false })
       .limit(15);
-    const reportList = [];
-    for (const r of (Array.isArray(reportRows) ? reportRows : []) as ReportRow[]) {
-      let packName: string | null = null;
-      if (r.pack_id) {
-        const pr = await fetchPackById(ctx, r.pack_id);
-        packName = pr?.name ?? null;
-      }
-      reportList.push({
-        id: r.id,
-        reason: r.reason,
-        status: r.status,
-        packId: r.pack_id,
-        stickerId: r.sticker_id,
-        packName,
-        createdAt: r.created_at,
-      });
+    // One query for all pack names referenced by reports + downloads
+    // (was one lookup per row).
+    const reportList0 = (Array.isArray(reportRows) ? reportRows : []) as ReportRow[];
+    const dlList0 = (Array.isArray(dlRows) ? dlRows : []) as DownloadRow[];
+    const namedPackIds = [
+      ...new Set(
+        [...reportList0, ...dlList0]
+          .map((r) => r.pack_id)
+          .filter((x): x is number => x != null),
+      ),
+    ];
+    const packNameById = new Map<number, string>();
+    if (namedPackIds.length > 0) {
+      const { data: namedPacks } = await ctx.service
+        .from("sticker_packs")
+        .select("id, name")
+        .in("id", namedPackIds);
+      for (const p of asPackRows(namedPacks)) packNameById.set(p.id, p.name);
     }
-    const dlList = [];
-    for (const d of (Array.isArray(dlRows) ? dlRows : []) as DownloadRow[]) {
-      let packName: string | null = null;
-      if (d.pack_id) {
-        const pr = await fetchPackById(ctx, d.pack_id);
-        packName = pr?.name ?? null;
-      }
-      dlList.push({ id: d.id, kind: d.kind, packName, createdAt: d.created_at });
-    }
-    // storageBytes = metadata sum only (stickers + audio size_bytes).
-    const storageBytes =
+    const reportList = reportList0.map((r) => ({
+      id: r.id,
+      reason: r.reason,
+      status: r.status,
+      packId: r.pack_id,
+      stickerId: r.sticker_id,
+      packName: r.pack_id != null ? (packNameById.get(r.pack_id) ?? null) : null,
+      createdAt: r.created_at,
+    }));
+    const dlList = dlList0.map((d) => ({
+      id: d.id,
+      kind: d.kind,
+      packName: d.pack_id != null ? (packNameById.get(d.pack_id) ?? null) : null,
+      createdAt: d.created_at,
+    }));
+    // Storage: real bucket usage first (service client), metadata sum as
+    // fallback. The metadata sum misses avatars, tray/cover objects and
+    // orphaned files from deleted packs, so it undercounts.
+    const metadataBytes =
       asStickerRows(stickerData).reduce((s, r) => s + r.size_bytes, 0) +
       ((Array.isArray(audioData) ? audioData : []) as AudioRow[]).reduce((s, r) => s + r.size_bytes, 0);
+    const realBytes = await sumBucketsBytes(ctx.service, ["sticker-images", "sticker-packs", "user-avatars"]);
+    const storageBytes = realBytes ?? metadataBytes;
     return {
       stats: {
         users: Array.isArray(userData) ? userData.length : 0,
@@ -1214,6 +1268,7 @@ export const actions: Record<ActionName, Handler> = {
           (r) => r.status === "open",
         ).length,
         storageBytes,
+        storageSource: (realBytes != null ? "real" : "metadata") as "real" | "metadata",
       },
       pendingPacks: await shapePacks(ctx.service, asPackRows(pendingFull), admin.id),
       users: userList,
@@ -1224,23 +1279,35 @@ export const actions: Record<ActionName, Handler> = {
 
   adminReviewPack: handler("adminReviewPack", async (ctx, args) => {
     await requireAdmin(ctx.anon, ctx.service, ctx.auth);
-    if (args.action === "publish") {
-      await ctx.service.from("sticker_packs").update({ status: "published" }).eq("id", args.packId);
-    } else if (args.action === "reject") {
-      await ctx.service.from("sticker_packs").update({ status: "rejected" }).eq("id", args.packId);
-    } else if (args.action === "feature") {
-      await ctx.service.from("sticker_packs").update({ is_featured: true }).eq("id", args.packId);
-    } else {
-      await ctx.service.from("sticker_packs").update({ is_featured: false }).eq("id", args.packId);
-    }
-    // No existence check (silent success on a missing id) — as before.
+    const patch =
+      args.action === "publish"
+        ? { status: "published" }
+        : args.action === "reject"
+          ? { status: "rejected" }
+          : args.action === "feature"
+            ? { is_featured: true }
+            : { is_featured: false };
+    const { data, error } = await ctx.service
+      .from("sticker_packs")
+      .update(patch)
+      .eq("id", args.packId)
+      .select("id");
+    // Never silently succeed: a failed update (e.g. dead service key) must
+    // surface as an error, and a missing pack must not report "saved".
+    throwIfError(error, "تعذّر مراجعة الحزمة");
+    if (!Array.isArray(data) || data.length === 0) throw new ApiError(404, "الحزمة غير موجودة");
     return { ok: true as const };
   }),
 
   adminResolveReport: handler("adminResolveReport", async (ctx, args) => {
     await requireAdmin(ctx.anon, ctx.service, ctx.auth);
-    await ctx.service.from("reports").update({ status: args.status }).eq("id", args.reportId);
-    // No existence check (silent success on a missing id) — as before.
+    const { data, error } = await ctx.service
+      .from("reports")
+      .update({ status: args.status })
+      .eq("id", args.reportId)
+      .select("id");
+    throwIfError(error, "تعذّر حل البلاغ");
+    if (!Array.isArray(data) || data.length === 0) throw new ApiError(404, "البلاغ غير موجود");
     return { ok: true as const };
   }),
 
@@ -1282,6 +1349,97 @@ export const actions: Record<ActionName, Handler> = {
     return { ok: true as const };
   }),
 
+  adminSetUserRole: handler("adminSetUserRole", async (ctx, args) => {
+    const admin = await requireAdmin(ctx.anon, ctx.service, ctx.auth);
+    await assertServiceAvailable(ctx.service);
+    // Guards: nobody demotes themselves, and the last remaining admin
+    // cannot be demoted. Promoting is always allowed.
+    if (args.userId === admin.id && args.role !== "admin") {
+      throw new ApiError(400, "لا يمكنك تخفيض رتبتك بنفسك");
+    }
+    if (args.role !== "admin") {
+      const { data: adminRows } = await ctx.service.from("profiles").select("id").eq("role", "admin");
+      const admins = (Array.isArray(adminRows) ? adminRows : []) as Array<{ id: string }>;
+      const targetIsAdmin = admins.some((a) => a.id === args.userId);
+      if (targetIsAdmin && admins.length <= 1) {
+        throw new ApiError(400, "لا يمكن تخفيض آخر أدمن — عيّن أدمن آخر أولاً");
+      }
+    }
+    const { data, error } = await ctx.service
+      .from("profiles")
+      .update({ role: args.role })
+      .eq("id", args.userId)
+      .select("id");
+    throwIfError(error, "تعذّر تحديث رتبة المستخدم");
+    if (!Array.isArray(data) || data.length === 0) throw new ApiError(404, "المستخدم غير موجود");
+    return { ok: true as const };
+  }),
+
+  adminBanUser: handler("adminBanUser", async (ctx, args) => {
+    const admin = await requireAdmin(ctx.anon, ctx.service, ctx.auth);
+    await assertServiceAvailable(ctx.service);
+    if (args.userId === admin.id) {
+      throw new ApiError(400, "لا يمكنك حظر نفسك");
+    }
+    // Indefinite ban: GoTrue has no "forever" — 100 years is the convention.
+    const { error } = await ctx.service.auth.admin.updateUserById(args.userId, {
+      ban_duration: "876000h",
+    });
+    if (error) throw new Error(error.message || "تعذّر حظر المستخدم");
+    await mirrorBanState(ctx.service, args.userId, true, args.reason || null);
+    return { ok: true as const };
+  }),
+
+  adminUnbanUser: handler("adminUnbanUser", async (ctx, args) => {
+    await requireAdmin(ctx.anon, ctx.service, ctx.auth);
+    await assertServiceAvailable(ctx.service);
+    const { error } = await ctx.service.auth.admin.updateUserById(args.userId, {
+      ban_duration: "none",
+    });
+    if (error) throw new Error(error.message || "تعذّر فك الحظر");
+    await mirrorBanState(ctx.service, args.userId, false, null);
+    return { ok: true as const };
+  }),
+
+  adminDeleteUser: handler("adminDeleteUser", async (ctx, args) => {
+    const admin = await requireAdmin(ctx.anon, ctx.service, ctx.auth);
+    await assertServiceAvailable(ctx.service);
+    if (args.userId === admin.id) {
+      throw new ApiError(400, "لا يمكنك حذف حسابك");
+    }
+    const target = await fetchProfile(ctx.service, args.userId);
+    if (!target) throw new ApiError(404, "المستخدم غير موجود");
+    if (target.role === "admin") {
+      const { data: adminRows } = await ctx.service.from("profiles").select("id").eq("role", "admin");
+      const admins = (Array.isArray(adminRows) ? adminRows : []) as Array<{ id: string }>;
+      if (admins.length <= 1) {
+        throw new ApiError(400, "لا يمكن حذف آخر أدمن — عيّن أدمن آخر أولاً");
+      }
+    }
+    // Delete the Auth user FIRST: profiles.id references auth.users(id)
+    // ON DELETE CASCADE, so the profile row goes with it, and the profile
+    // delete cascades to the user's packs → stickers → audio and to their
+    // favorites/likes; downloads/reports keep their rows with user_id set
+    // to NULL (anonymized history). Storage files are NOT deleted (orphaned
+    // objects — same policy as deletePack).
+    const { error: delError } = await ctx.service.auth.admin.deleteUser(args.userId);
+    if (delError) {
+      // Already gone from Auth (e.g. a retried delete): fall through to the
+      // explicit profile delete below instead of failing.
+      const msg = delError.message ?? "";
+      if (!/not found/i.test(msg)) throw new Error(delError.message || "تعذّر حذف المستخدم");
+    }
+    const remaining = await fetchProfile(ctx.service, args.userId);
+    if (remaining) {
+      const { error: profError } = await ctx.service.from("profiles").delete().eq("id", args.userId);
+      throwIfError(profError, "تعذّر حذف ملف المستخدم");
+      if (await fetchProfile(ctx.service, args.userId)) {
+        throw new Error("تعذّر حذف ملف المستخدم");
+      }
+    }
+    return { ok: true as const };
+  }),
+
   adminUpdateSettings: handler("adminUpdateSettings", async (ctx, args) => {
     await requireAdmin(ctx.anon, ctx.service, ctx.auth);
     const settings: AppSettings = {
@@ -1294,7 +1452,74 @@ export const actions: Record<ActionName, Handler> = {
   }),
 };
 
+/** Best-effort mirror of the ban state onto the profile row (columns
+ *  `banned` / `ban_reason` from deploy/supabase-admin-moderation.sql).
+ *  Auth is the source of truth; a missing-column error (migration not run
+ *  yet) is ignored so the ban itself never fails. */
+async function mirrorBanState(
+  service: SupabaseClient,
+  userId: string,
+  banned: boolean,
+  reason: string | null,
+): Promise<void> {
+  const { error } = await service
+    .from("profiles")
+    .update({ banned, ban_reason: reason })
+    .eq("id", userId);
+  // Ignore: mirror columns may not exist yet (migration not run).
+  void error;
+}
+
 /* --------------------------- counter helpers --------------------------- */
+
+/** Sum the real bytes stored in one bucket by recursively listing it with
+ *  the service client. Keys are <uid>/... (max 3 levels deep), so the walk
+ *  is shallow. Returns null on ANY error (or when the walk exceeds the
+ *  safety budget) so the caller can fall back to the metadata sum. */
+async function sumBucketBytes(
+  service: SupabaseClient,
+  bucket: string,
+  budget: { left: number },
+): Promise<number | null> {
+  const walk = async (prefix: string): Promise<number | null> => {
+    let total = 0;
+    let offset = 0;
+    const LIMIT = 1000;
+    for (;;) {
+      const { data, error } = await service.storage.from(bucket).list(prefix, { limit: LIMIT, offset });
+      if (error) return null;
+      const items = Array.isArray(data) ? data : [];
+      for (const item of items as Array<{ name: string; id: string | null; metadata: { size?: number } | null }>) {
+        if (budget.left <= 0) return null;
+        budget.left -= 1;
+        if (item.id == null) {
+          // Folder (no id): recurse into it.
+          const sub = await walk(prefix ? `${prefix}/${item.name}` : item.name);
+          if (sub == null) return null;
+          total += sub;
+        } else {
+          total += item.metadata?.size ?? 0;
+        }
+      }
+      if (items.length < LIMIT) break;
+      offset += LIMIT;
+    }
+    return total;
+  };
+  return walk("");
+}
+
+/** Real usage across buckets, or null when any bucket cannot be measured. */
+async function sumBucketsBytes(service: SupabaseClient, buckets: string[]): Promise<number | null> {
+  const budget = { left: 20000 };
+  let total = 0;
+  for (const bucket of buckets) {
+    const bytes = await sumBucketBytes(service, bucket, budget);
+    if (bytes == null) return null;
+    total += bytes;
+  }
+  return total;
+}
 
 /** Read-then-update like counter: max(0, like_count + delta), then re-read.
  *  Non-atomic (same as the original); returns the fresh count. */

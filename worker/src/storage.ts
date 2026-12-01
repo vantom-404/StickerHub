@@ -115,7 +115,7 @@ export async function saveSettings(
     if (error) {
       if (isMissingTableError(error)) {
         throw new Error(
-          "جدول app_settings غير موجود — شغّل deploy/supabase-app-settings.sql في SQL Editor أولاً",
+          "جدول app_settings غير موجود — شغّل ملف إعدادات التطبيق في SQL Editor أولاً",
         );
       }
       throw new Error(error.message || "تعذّر حفظ الإعدادات");

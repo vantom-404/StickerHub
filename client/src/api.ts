@@ -285,9 +285,21 @@ export interface ActionDefs {
         likes: number;
         openReports: number;
         storageBytes: number;
+        storageSource: "real" | "metadata";
       };
       pendingPacks: PackSummary[];
-      users: Array<{ id: string; displayName: string; username: string; role: string; packCount: number }>;
+      users: Array<{
+        id: string;
+        displayName: string;
+        username: string;
+        role: string;
+        packCount: number;
+        email: string | null;
+        createdAt: string;
+        banned: boolean;
+        bannedUntil: string | null;
+        banReason: string | null;
+      }>;
       reports: Array<{
         id: number;
         reason: string;
@@ -313,6 +325,16 @@ export interface ActionDefs {
     response: Ok;
   };
   adminDeleteCategory: { request: { id: number }; response: Ok };
+  adminSetUserRole: {
+    request: { userId: string; role: "admin" | "member" };
+    response: Ok;
+  };
+  adminBanUser: {
+    request: { userId: string; reason?: string };
+    response: Ok;
+  };
+  adminUnbanUser: { request: { userId: string }; response: Ok };
+  adminDeleteUser: { request: { userId: string }; response: Ok };
   adminUpdateSettings: {
     request: { maxStickersPerPack: number; maxStickerBytes: number; maxAudioBytes: number };
     response: Ok;
