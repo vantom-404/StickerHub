@@ -5,7 +5,7 @@
 <p align="center">
   <img src="https://raw.githubusercontent.com/vantom-404/StickerHub/main/client/public/favicon.svg" alt="StickerHub" width="112" height="112" />
   <br />
-  <sub><strong>StickerHub App Icon</strong></sub>
+  <sub><strong></strong></sub>
 </p>
 
 ### Create. Customize. Share.
