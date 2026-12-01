@@ -31,6 +31,7 @@
 - [Features](#-features)
 - [Sticker Maker](#-sticker-maker)
 - [Export and audio](#-export-and-audio)
+- [Video frame cropping](#-video-frame-cropping)
 - [Technology](#-technology)
 - [Architecture](#-architecture)
 - [Getting started](#-getting-started)
@@ -85,6 +86,7 @@ StickerHub brings sticker discovery, pack management, and sticker creation toget
 | **Sticker packs** | Pack details, cover, owner information, sticker count, animated previews, and audio playback |
 | **Uploads** | Drag and drop, multiple image files, file validation, audio association, and in-browser audio recording |
 | **Sticker editor** | Canvas editing, borders, shadows, text, emoji, templates, undo / redo, zoom, and before/after comparison |
+| **Sound video cropping** | Interactive crop selection, aspect-ratio presets, percentage-based positioning, and 512 × 512 cropped export |
 | **Pack management** | Name, description, category, cover image, sticker ordering, drafts, and publishing |
 | **Profiles** | Published packs, favorites, and download counts |
 | **Administration** | Statistics, pack review, user and category management, reports, storage visibility, and free-tier usage |
@@ -128,6 +130,21 @@ StickerHub can associate audio with sticker content. Audio is stored as a separa
 ### Sound Sticker Maker
 
 The platform also supports sound-sticker creation and importing supported public video links from TikTok, Facebook, X, Instagram, YouTube, and direct MP4 URLs. Import availability depends on each source platform, its access restrictions, and the current implementation.
+
+### Video frame cropping
+
+The Sound Sticker Maker includes **spatial frame cropping (v17)**, allowing you to choose exactly which part of a source video appears in the exported sound sticker.
+
+- **Interactive crop selection:** drag the selection area to reposition it and use its corner handle to resize it.
+- **Aspect-ratio presets:** Free, Square (1:1), Portrait (9:16), and Classic (4:5).
+- **Precise positioning:** adjust X (left), Y (top), width, and height using percentage values.
+- **Sticker-sized output:** the selected region is rendered to a 512 × 512 canvas using contain-fit scaling.
+- **Clip and crop work together:** clip controls define *when* the video plays; the crop selection defines *where* the frame is taken from.
+- **Audio-aware export:** cropped video is re-encoded through a canvas stream, while the selected audio mode is retained in the export workflow. A full-length original video with no active crop can still use the original-file download path.
+
+The crop controls are available in both Arabic and English. Disabling crop resets the selection to the full frame.
+
+> **Output note:** non-square crop regions are fitted into the square 512 × 512 output canvas; unused space is filled with black rather than stretching or distorting the selected image.
 
 ## 🧰 Technology
 
