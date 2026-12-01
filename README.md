@@ -283,6 +283,27 @@ Auth **Send Email hook** instead of the built-in templates:
 > and remove the hook.
 
 
+## 🆕 Latest platform updates
+
+The latest application update also introduces the following capabilities:
+
+- **Sound-sticker creation:** create sticker content with associated audio.
+- **Public video-link import:** import supported video sources from TikTok, Facebook, X, Instagram, YouTube, and direct MP4 links into the sound-sticker Maker. Availability depends on the source platform and its access restrictions.
+- **Administration and moderation:** expanded admin dashboard capabilities for platform management and user moderation.
+- **Branded confirmation email:** Arabic confirmation-email template delivered through a Supabase Auth Send Email hook, using a Supabase Edge Function and Gmail SMTP. Configure the required secrets as described in the dedicated [Send Email function guide](supabase/functions/send-email/README.md).
+
+## 🎨 Brand assets, favicon and PWA
+
+StickerHub includes a custom SVG favicon and installable-app metadata:
+
+- **SVG favicon:** [`client/public/favicon.svg`](client/public/favicon.svg)
+- **Web app manifest:** [`client/public/manifest.webmanifest`](client/public/manifest.webmanifest)
+- **App icons:** PNG icon sizes and maskable icon referenced by the web app manifest.
+- **Browser theme:** dark theme color aligned with the StickerHub interface.
+- **Loading screen:** branded splash screen displayed while the application initializes.
+
+The HTML entry point also defines the page title, description, canonical URL, Open Graph metadata, Twitter card metadata, and structured data for search and social previews.
+
 ## 💸 Free-tier considerations
 
 The repository includes a deployment path intended to use free service tiers. Free-tier availability and quotas are controlled by the providers and may change.
