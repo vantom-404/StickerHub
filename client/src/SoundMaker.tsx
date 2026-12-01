@@ -115,6 +115,11 @@ export function SoundStickerMaker() {
   const [playing, setPlaying] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [webmNote, setWebmNote] = useState(false);
+  // v16 — clip selection: start + duration (1–10 s) applied to both export
+  // paths. Default: start 0, duration min(videoDuration, 10).
+  const [clipStart, setClipStartState] = useState(0);
+  const [clipDuration, setClipDurationState] = useState(0);
+  const previewTimerRef = useRef<number | null>(null);
   // v15 — paste a public video link (TikTok / Facebook / X / Instagram /
   // YouTube / direct video file) as the sound-sticker source.
   const [linkUrl, setLinkUrl] = useState("");
@@ -136,6 +141,7 @@ export function SoundStickerMaker() {
       if (videoUrl) URL.revokeObjectURL(videoUrl);
       if (audioUrl) URL.revokeObjectURL(audioUrl);
       if (stopTimerRef.current) window.clearTimeout(stopTimerRef.current);
+      if (previewTimerRef.current) window.clearTimeout(previewTimerRef.current);
       void audioCtxRef.current?.close().catch(() => undefined);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -151,6 +157,8 @@ export function SoundStickerMaker() {
     setVideoFile(f);
     setVideoUrl(URL.createObjectURL(f));
     setVideoDuration(0);
+    setClipStartState(0);
+    setClipDurationState(0);
     setHasAudioTrack(null);
     setAudioMode("original");
     setAudioFile(null);
@@ -223,7 +231,11 @@ export function SoundStickerMaker() {
   const onVideoMetadata = () => {
     const v = videoRef.current;
     if (!v) return;
-    setVideoDuration(v.duration || 0);
+    const dur = v.duration || 0;
+    setVideoDuration(dur);
+    // v16 — clip defaults: whole video when it fits, first 10 s otherwise.
+    setClipStartState(0);
+    setClipDurationState(Math.min(dur, MAX_SOUND_SECONDS));
     // Detect whether the video carries an audio track. captureStream()
     // reports the media's own tracks; wrapped in try/catch because some
     // browsers throw on a not-yet-loaded element.
@@ -232,6 +244,51 @@ export function SoundStickerMaker() {
       setHasAudioTrack(stream.getAudioTracks().length > 0);
     } catch {
       setHasAudioTrack(null);
+    }
+  };
+
+  // v16 — clip helpers. Start and duration are clamped so the clip always
+  // stays inside the video (start in [0, duration-1], duration in
+  // [1, min(10, duration-start)]). Moving the start seeks the preview to
+  // the clip start so the user sees exactly what will be exported.
+  const setClipStart = (raw: number) => {
+    const start = Number.isFinite(raw)
+      ? Math.min(Math.max(0, raw), Math.max(0, videoDuration - 1))
+      : 0;
+    setClipStartState(start);
+    const maxDur = Math.min(MAX_SOUND_SECONDS, Math.max(1, videoDuration - start));
+    if (clipDuration > maxDur) setClipDurationState(maxDur);
+    const v = videoRef.current;
+    if (v && Number.isFinite(v.duration)) {
+      try { v.currentTime = Math.min(start, Math.max(0, v.duration - 0.1)); } catch { /* ignore */ }
+    }
+  };
+
+  const setClipDuration = (raw: number) => {
+    const maxDur = Math.min(MAX_SOUND_SECONDS, Math.max(1, videoDuration - clipStart));
+    const dur = Number.isFinite(raw) ? Math.min(Math.max(1, raw), maxDur) : maxDur;
+    setClipDurationState(dur);
+  };
+
+  const previewClip = async () => {
+    const v = videoRef.current;
+    if (!v) return;
+    if (previewTimerRef.current) window.clearTimeout(previewTimerRef.current);
+    try {
+      v.currentTime = clipStart;
+      v.muted = audioMode === "attached";
+      if (audioMode === "attached" && audioRef.current) {
+        audioRef.current.currentTime = 0;
+        await Promise.all([v.play(), audioRef.current.play()]);
+      } else {
+        await v.play();
+      }
+      previewTimerRef.current = window.setTimeout(() => {
+        v.pause();
+        audioRef.current?.pause();
+      }, Math.max(500, clipDuration * 1000));
+    } catch {
+      toast(t.errorGeneric, "err");
     }
   };
 
@@ -295,10 +352,14 @@ export function SoundStickerMaker() {
   const exportMp4 = async () => {
     if (!videoFile || !videoRef.current) { toast(t.soundNoVideo, "err"); return; }
     setWebmNote(false);
+    const videoEl = videoRef.current;
+    // v16 — the clip is the whole video only when it starts at 0 and
+    // covers the full duration (or the video already fits in 10 s).
+    const wholeClip = clipStart <= 0.05 && clipDuration >= videoDuration - 0.05;
 
-    // Path 1 — original audio: the source video already carries the sound,
-    // so download it unchanged (lossless, no re-encode).
-    if (audioMode === "original") {
+    // Path 1a — original audio, whole video: the source video already
+    // carries the sound, so download it unchanged (lossless, no re-encode).
+    if (audioMode === "original" && wholeClip) {
       const ext = videoFile.type === "video/mp4" ? "mp4" : videoFile.name.split(".").pop() || "mp4";
       const base = videoFile.name.replace(/\.[^.]+$/, "").replace(/\s+/g, "-") || "sound-sticker";
       downloadBlob(videoFile, `${base}.${ext}`);
@@ -306,10 +367,13 @@ export function SoundStickerMaker() {
       return;
     }
 
-    // Path 2 — attached/recorded audio: combine the video track with the
-    // audio track in the browser and record the result.
-    if (!audioFile || !audioRef.current) { toast(t.soundNoVideo, "err"); return; }
-    const videoEl = videoRef.current;
+    // Path 1b / 2 — a clip is selected, or an audio file is attached:
+    // record the selected clip in the browser with MediaRecorder.
+    // Original audio: the video's own audio track (from captureStream).
+    // Attached/recorded audio: the audio element through an AudioContext.
+    // On codec-limited browsers the recorder falls back to WebM and the
+    // UI shows the honest WebM note instead of a misleading .mp4.
+    if (audioMode === "attached" && (!audioFile || !audioRef.current)) { toast(t.soundNoVideo, "err"); return; }
     const audioEl = audioRef.current;
     const mime = pickRecorderMime();
     if (mime === null) { toast(t.errorGeneric, "err"); return; }
@@ -317,19 +381,26 @@ export function SoundStickerMaker() {
     let ctx: AudioContext | null = null;
     let wasLoop = true;
     try {
-      const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AC) throw new Error("no-audio-context");
-      ctx = new AC();
-      audioCtxRef.current = ctx;
-      const src = ctx.createMediaElementSource(audioEl);
-      const dest = ctx.createMediaStreamDestination();
-      src.connect(dest);
-      src.connect(ctx.destination);
       const vStream = captureStreamOf(videoEl);
       const vTrack = vStream.getVideoTracks()[0];
-      const aTrack = dest.stream.getAudioTracks()[0];
-      if (!vTrack || !aTrack) throw new Error("no-tracks");
-      const combined = new MediaStream([vTrack, aTrack]);
+      if (!vTrack) throw new Error("no-tracks");
+      let aTrack: MediaStreamTrack | undefined;
+      if (audioMode === "attached" && audioEl) {
+        const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!AC) throw new Error("no-audio-context");
+        ctx = new AC();
+        audioCtxRef.current = ctx;
+        const src = ctx.createMediaElementSource(audioEl);
+        const dest = ctx.createMediaStreamDestination();
+        src.connect(dest);
+        src.connect(ctx.destination);
+        aTrack = dest.stream.getAudioTracks()[0];
+        if (!aTrack) throw new Error("no-tracks");
+      } else {
+        // Original audio: keep the video's own audio track, if it has one.
+        aTrack = vStream.getAudioTracks()[0];
+      }
+      const combined = new MediaStream(aTrack ? [vTrack, aTrack] : [vTrack]);
       const rec = new MediaRecorder(combined, mime ? { mimeType: mime } : undefined);
       recRef.current = rec;
       const chunks: Blob[] = [];
@@ -338,15 +409,15 @@ export function SoundStickerMaker() {
         rec.onstop = () => resolve(new Blob(chunks, { type: rec.mimeType || mime || "video/webm" }));
         rec.onerror = () => reject(new Error("record"));
       });
-      videoEl.currentTime = 0;
-      audioEl.currentTime = 0;
-      videoEl.muted = true;
+      videoEl.currentTime = clipStart;
+      if (audioEl) audioEl.currentTime = 0;
+      videoEl.muted = audioMode === "attached";
       wasLoop = videoEl.loop;
       videoEl.loop = false;
       await videoEl.play();
-      await audioEl.play();
+      if (audioMode === "attached" && audioEl) await audioEl.play();
       rec.start();
-      const durMs = Math.min(videoDuration || MAX_SOUND_SECONDS, MAX_SOUND_SECONDS) * 1000;
+      const durMs = Math.max(500, clipDuration * 1000);
       stopTimerRef.current = window.setTimeout(stopRecording, durMs);
       videoEl.addEventListener("ended", stopRecording, { once: true });
       const blob = await done;
@@ -359,7 +430,7 @@ export function SoundStickerMaker() {
     } finally {
       stopRecording();
       videoEl.pause();
-      audioEl.pause();
+      audioEl?.pause();
       videoEl.loop = wasLoop;
       void ctx?.close().catch(() => undefined);
       audioCtxRef.current = null;
@@ -480,6 +551,51 @@ export function SoundStickerMaker() {
               <input ref={videoInputRef} type="file" accept="video/mp4,video/webm,video/quicktime,video/x-m4v,.mp4,.webm,.mov,.m4v" className="hidden" aria-label={t.soundChangeVideo}
                 onChange={(e) => { pickVideo(e.target.files?.[0]); e.target.value = ""; }} />
             </div>
+            {/* v16 — clip selection: start + duration (1–10 s) */}
+            {videoDuration > 0 && (
+              <div className="mx-auto mt-4 max-w-[480px] rounded-2xl bg-white/5 p-4 text-start">
+                <p className="text-sm font-black">{t.soundClipTitle}</p>
+                <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">{t.soundClipHint}</p>
+                <div className="mt-3">
+                  <div className="flex items-center justify-between gap-2 text-xs font-bold">
+                    <label htmlFor="clip-start">{t.soundClipStart}</label>
+                    <span className="flex items-center gap-1">
+                      <input type="number" id="clip-start" min={0} max={Math.max(0, videoDuration - 1)} step={0.1}
+                        value={Number(clipStart.toFixed(1))}
+                        onChange={(e) => setClipStart(parseFloat(e.target.value))}
+                        className="w-16 rounded-lg border border-white/15 bg-white/5 px-2 py-1 text-center text-xs" aria-label={t.soundClipStart} />
+                      <span className="text-[var(--dim)]">{t.soundClipSeconds}</span>
+                    </span>
+                  </div>
+                  <input type="range" min={0} max={Math.max(0, videoDuration - 1)} step={0.1} value={clipStart}
+                    onChange={(e) => setClipStart(parseFloat(e.target.value))}
+                    className="mt-1 w-full" aria-label={t.soundClipStart} />
+                </div>
+                <div className="mt-2">
+                  <div className="flex items-center justify-between gap-2 text-xs font-bold">
+                    <label htmlFor="clip-duration">{t.soundClipDuration}</label>
+                    <span className="flex items-center gap-1">
+                      <input type="number" id="clip-duration" min={1} max={Math.min(MAX_SOUND_SECONDS, videoDuration - clipStart)} step={0.1}
+                        value={Number(clipDuration.toFixed(1))}
+                        onChange={(e) => setClipDuration(parseFloat(e.target.value))}
+                        className="w-16 rounded-lg border border-white/15 bg-white/5 px-2 py-1 text-center text-xs" aria-label={t.soundClipDuration} />
+                      <span className="text-[var(--dim)]">{t.soundClipSeconds}</span>
+                    </span>
+                  </div>
+                  <input type="range" min={1} max={Math.min(MAX_SOUND_SECONDS, videoDuration - clipStart)} step={0.1} value={clipDuration}
+                    onChange={(e) => setClipDuration(parseFloat(e.target.value))}
+                    className="mt-1 w-full" aria-label={t.soundClipDuration} />
+                </div>
+                <div className="mt-3 flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[var(--dim)]">
+                    {fmtDuration(clipStart)} – {fmtDuration(Math.min(videoDuration, clipStart + clipDuration))}
+                  </span>
+                  <button type="button" className="glass-soft rounded-full px-3 py-1.5 text-xs font-bold" onClick={() => void previewClip()}>
+                    {t.soundClipPreview}
+                  </button>
+                </div>
+              </div>
+            )}
             {videoDuration > MAX_SOUND_SECONDS && (
               <p className="mx-auto mt-2 max-w-[480px] rounded-xl bg-[#FFC531]/15 px-3 py-2 text-center text-xs font-bold text-[#FFC531]">{t.soundLongVideo}</p>
             )}
