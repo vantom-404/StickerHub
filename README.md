@@ -60,6 +60,75 @@ The interface is designed for both **Arabic (RTL)** and **English (LTR)**, with 
 - Export processed stickers and pack metadata as a ZIP archive.
 - Manage platform content through an administration dashboard.
 
+## 🖼️ Screenshots
+
+A look at StickerHub across desktop, mobile, discovery, and sticker creation.
+
+<div align="center">
+
+### Home — Desktop & Mobile
+
+<table>
+  <tr>
+    <td align="center" width="65%">
+      <img src="docs/screenshots/home-desktop.png" alt="StickerHub home page on desktop" width="100%" />
+      <br /><sub><strong>Desktop experience</strong></sub>
+    </td>
+    <td align="center" width="35%">
+      <img src="docs/screenshots/home-mobile.png" alt="StickerHub home page on mobile" width="100%" />
+      <br /><sub><strong>Mobile experience</strong></sub>
+    </td>
+  </tr>
+</table>
+
+### Discover stickers
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/explore.png" alt="Explore sticker packs" width="100%" />
+      <br /><sub><strong>Explore</strong></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/categories.png" alt="Sticker categories" width="100%" />
+      <br /><sub><strong>Categories</strong></sub>
+    </td>
+  </tr>
+</table>
+
+</div>
+
+## 🎬 AI Sticker Maker — Demo
+
+See the sticker creation workflow in action:
+
+<div align="center">
+  <img src="docs/screenshots/ai-sticker-maker.gif" alt="Animated demonstration of the StickerHub AI Sticker Maker" width="100%" />
+  <br />
+  <sub>AI Sticker Maker — end-to-end creation walkthrough</sub>
+</div>
+
+### Maker workflow
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/maker-upload.png" alt="Upload photos in Sticker Maker" width="100%" />
+      <br /><sub><strong>1. Upload photos</strong></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/maker-background-removal.png" alt="Remove image backgrounds" width="100%" />
+      <br /><sub><strong>2. Remove background</strong></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/maker-edit.png" alt="Edit and customize a sticker" width="100%" />
+      <br /><sub><strong>3. Customize sticker</strong></sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## ✨ Features
 
 | Area | Capabilities |
