@@ -25,6 +25,23 @@ const MAX_SOUND_SECONDS = 10;
 
 const LINK_PLATFORMS = ["TikTok", "Facebook", "X", "Instagram", "YouTube"] as const;
 
+// v17 — spatial crop: a rectangle over the video frame, stored as fractions
+// of the frame (0..1). The v16 clip picks WHEN (start + duration); the crop
+// picks WHERE. Both apply to the export: trim first, then crop the trimmed
+// clip. The crop is drawn onto a 512x512 canvas (contain-fit, black bars
+// only when the region is not square) so the exported file is always the
+// 512x512 sticker size with no distortion.
+type CropRect = { x: number; y: number; w: number; h: number };
+type CropAspect = "free" | "1:1" | "9:16" | "4:5";
+const CROP_ASPECTS: { id: CropAspect; ratio: number | null }[] = [
+  { id: "free", ratio: null },
+  { id: "1:1", ratio: 1 },
+  { id: "9:16", ratio: 9 / 16 },
+  { id: "4:5", ratio: 4 / 5 },
+];
+const FULL_CROP: CropRect = { x: 0, y: 0, w: 1, h: 1 };
+const CROP_OUTPUT = 512;
+
 type ResolveResult =
   | { ok: true; platform: string; title?: string; thumbnail?: string; videoUrl: string; proxyUrl: string; size?: number }
   | { ok: false; platform: string; reason: string; title?: string; thumbnail?: string };
@@ -120,6 +137,16 @@ export function SoundStickerMaker() {
   const [clipStart, setClipStartState] = useState(0);
   const [clipDuration, setClipDurationState] = useState(0);
   const previewTimerRef = useRef<number | null>(null);
+  // v17 — spatial crop. cropEnabled toggles the overlay on the video; the
+  // rect is fractions of the frame (default = full frame = no crop).
+  // cropBox is the rendered video content box (px, inside the wrapper) so
+  // the overlay lines up with the picture even when the element letterboxes.
+  const [cropEnabled, setCropEnabled] = useState(false);
+  const [crop, setCropState] = useState<CropRect>(FULL_CROP);
+  const [cropAspect, setCropAspectState] = useState<CropAspect>("free");
+  const [cropBox, setCropBox] = useState({ left: 0, top: 0, width: 0, height: 0 });
+  const videoWrapRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<null | { mode: "move" | "resize"; px: number; py: number; start: CropRect }>(null);
   // v15 — paste a public video link (TikTok / Facebook / X / Instagram /
   // YouTube / direct video file) as the sound-sticker source.
   const [linkUrl, setLinkUrl] = useState("");
@@ -166,6 +193,9 @@ export function SoundStickerMaker() {
     setAudioUrl(null);
     setPlaying(false);
     setWebmNote(false);
+    setCropEnabled(false);
+    setCropState(FULL_CROP);
+    setCropAspectState("free");
   };
 
   // v15 — resolve a pasted public video link, then download the video
@@ -236,6 +266,9 @@ export function SoundStickerMaker() {
     // v16 — clip defaults: whole video when it fits, first 10 s otherwise.
     setClipStartState(0);
     setClipDurationState(Math.min(dur, MAX_SOUND_SECONDS));
+    // v17 — measure the rendered picture box once layout settles, so the
+    // crop overlay lines up with the video picture.
+    requestAnimationFrame(() => measureCropBox());
     // Detect whether the video carries an audio track. captureStream()
     // reports the media's own tracks; wrapped in try/catch because some
     // browsers throw on a not-yet-loaded element.
@@ -268,6 +301,131 @@ export function SoundStickerMaker() {
     const maxDur = Math.min(MAX_SOUND_SECONDS, Math.max(1, videoDuration - clipStart));
     const dur = Number.isFinite(raw) ? Math.min(Math.max(1, raw), maxDur) : maxDur;
     setClipDurationState(dur);
+  };
+
+  // v17 — crop helpers. The rect is clamped so it always stays inside the
+  // frame (min side 5%). Enabling crop starts from a centered 80% square
+  // so the user sees the selector immediately; disabling resets to the
+  // full frame. Aspect presets re-fit the rect around its current center.
+  const clampCrop = (c: CropRect): CropRect => {
+    const w = Math.min(1, Math.max(0.05, c.w));
+    const h = Math.min(1, Math.max(0.05, c.h));
+    const x = Math.min(Math.max(0, c.x), 1 - w);
+    const y = Math.min(Math.max(0, c.y), 1 - h);
+    return { x, y, w, h };
+  };
+  const setCrop = (c: CropRect) => setCropState(clampCrop(c));
+  // Numeric inputs: moving an edge keeps the edge where the user put it
+  // and shrinks the size to fit — e.g. X=50 with W=80 must give W=50,
+  // not snap X back to 20. (The drag clamp above instead keeps the size
+  // and stops at the edge, which is right for dragging.)
+  const setCropField = (field: "x" | "y" | "w" | "h", pct: number) => {
+    const v = Number.isFinite(pct) ? pct / 100 : 0;
+    if (field === "x") {
+      const x = Math.min(Math.max(0, v), 0.95);
+      setCropState({ ...crop, x, w: Math.min(crop.w, 1 - x) });
+    } else if (field === "y") {
+      const y = Math.min(Math.max(0, v), 0.95);
+      setCropState({ ...crop, y, h: Math.min(crop.h, 1 - y) });
+    } else if (field === "w") {
+      setCropState({ ...crop, w: Math.min(Math.max(0.05, v), 1 - crop.x) });
+    } else {
+      setCropState({ ...crop, h: Math.min(Math.max(0.05, v), 1 - crop.y) });
+    }
+  };
+  const cropActive =
+    cropEnabled && !(crop.x <= 0.001 && crop.y <= 0.001 && crop.w >= 0.999 && crop.h >= 0.999);
+
+  const toggleCrop = () => {
+    if (cropEnabled) {
+      setCropEnabled(false);
+      setCropState(FULL_CROP);
+      setCropAspectState("free");
+    } else {
+      setCropEnabled(true);
+      setCropState({ x: 0.1, y: 0.1, w: 0.8, h: 0.8 });
+      setCropAspectState("free");
+    }
+  };
+
+  const applyCropAspect = (aspect: CropAspect) => {
+    setCropAspectState(aspect);
+    if (aspect === "free") return;
+    const ratio = CROP_ASPECTS.find((a) => a.id === aspect)?.ratio ?? 1;
+    const cx = crop.x + crop.w / 2;
+    const cy = crop.y + crop.h / 2;
+    // Largest rect of the wanted ratio that fits inside the current rect.
+    const w = Math.min(crop.w, crop.h * ratio);
+    const h = w / ratio;
+    setCrop({ x: cx - w / 2, y: cy - h / 2, w, h });
+  };
+
+  // Measure where the video picture actually renders inside its element
+  // (the element can letterbox when max-h caps a wide video).
+  const measureCropBox = () => {
+    const v = videoRef.current;
+    const wrap = videoWrapRef.current;
+    if (!v || !wrap) return;
+    const vw = v.videoWidth;
+    const vh = v.videoHeight;
+    if (!vw || !vh) return;
+    const er = v.getBoundingClientRect();
+    const wr = wrap.getBoundingClientRect();
+    const scale = Math.min(er.width / vw, er.height / vh);
+    const cw = vw * scale;
+    const ch = vh * scale;
+    setCropBox({
+      left: er.left - wr.left + (er.width - cw) / 2,
+      top: er.top - wr.top + (er.height - ch) / 2,
+      width: cw,
+      height: ch,
+    });
+  };
+
+  // Re-measure the picture box on window resize while a video is loaded.
+  useEffect(() => {
+    if (!videoUrl) return;
+    const onResize = () => measureCropBox();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [videoUrl]);
+
+  // Drag the selection (move) or its corner handle (resize). Deltas are
+  // converted with the measured picture box so pointer movement maps 1:1
+  // onto frame fractions. A preset aspect is kept while resizing.
+  const cropPointerDown = (e: React.PointerEvent, mode: "move" | "resize") => {
+    e.preventDefault();
+    e.stopPropagation();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    dragRef.current = { mode, px: e.clientX, py: e.clientY, start: { ...crop } };
+  };
+  const cropPointerMove = (e: React.PointerEvent) => {
+    const d = dragRef.current;
+    if (!d) return;
+    const bw = Math.max(1, cropBox.width);
+    const bh = Math.max(1, cropBox.height);
+    const dx = (e.clientX - d.px) / bw;
+    const dy = (e.clientY - d.py) / bh;
+    const s = d.start;
+    if (d.mode === "move") {
+      setCrop({ x: s.x + dx, y: s.y + dy, w: s.w, h: s.h });
+      return;
+    }
+    const ratio = cropAspect === "free" ? null : CROP_ASPECTS.find((a) => a.id === cropAspect)?.ratio ?? null;
+    let w = s.w + dx;
+    let h = s.h + dy;
+    if (ratio) h = w / ratio;
+    w = Math.min(w, 1 - s.x);
+    h = Math.min(h, 1 - s.y);
+    if (ratio) {
+      w = Math.min(w, h * ratio);
+      h = w / ratio;
+    }
+    setCrop({ x: s.x, y: s.y, w, h });
+  };
+  const cropPointerUp = () => {
+    dragRef.current = null;
   };
 
   const previewClip = async () => {
@@ -356,10 +514,16 @@ export function SoundStickerMaker() {
     // v16 — the clip is the whole video only when it starts at 0 and
     // covers the full duration (or the video already fits in 10 s).
     const wholeClip = clipStart <= 0.05 && clipDuration >= videoDuration - 0.05;
+    // v17 — a crop is active only when the selector is on and the rect is
+    // not the full frame. A cropped export must be re-encoded, so the
+    // lossless whole-file download below is skipped whenever crop is on.
+    const cropOn =
+      cropEnabled && !(crop.x <= 0.001 && crop.y <= 0.001 && crop.w >= 0.999 && crop.h >= 0.999);
 
-    // Path 1a — original audio, whole video: the source video already
-    // carries the sound, so download it unchanged (lossless, no re-encode).
-    if (audioMode === "original" && wholeClip) {
+    // Path 1a — original audio, whole video, no crop: the source video
+    // already carries the sound, so download it unchanged (lossless, no
+    // re-encode).
+    if (audioMode === "original" && wholeClip && !cropOn) {
       const ext = videoFile.type === "video/mp4" ? "mp4" : videoFile.name.split(".").pop() || "mp4";
       const base = videoFile.name.replace(/\.[^.]+$/, "").replace(/\s+/g, "-") || "sound-sticker";
       downloadBlob(videoFile, `${base}.${ext}`);
@@ -380,10 +544,51 @@ export function SoundStickerMaker() {
     setExporting(true);
     let ctx: AudioContext | null = null;
     let wasLoop = true;
+    let drawStop: (() => void) | null = null;
     try {
       const vStream = captureStreamOf(videoEl);
-      const vTrack = vStream.getVideoTracks()[0];
+      let vTrack = vStream.getVideoTracks()[0];
       if (!vTrack) throw new Error("no-tracks");
+      // v17 — crop on: draw the selected frame region onto a 512x512
+      // canvas (contain-fit, black bars only for non-square regions) and
+      // record the canvas stream instead of the full frame. The draw loop
+      // runs while recording so every recorded frame is the cropped one.
+      if (cropOn) {
+        const canvas = document.createElement("canvas");
+        canvas.width = CROP_OUTPUT;
+        canvas.height = CROP_OUTPUT;
+        const cctx = canvas.getContext("2d");
+        if (!cctx) throw new Error("no-canvas");
+        let raf = 0;
+        let running = true;
+        const drawFrame = () => {
+          if (!running) return;
+          const vw = videoEl.videoWidth;
+          const vh = videoEl.videoHeight;
+          if (vw && vh) {
+            const sx = crop.x * vw;
+            const sy = crop.y * vh;
+            const sw = crop.w * vw;
+            const sh = crop.h * vh;
+            const scale = Math.min(CROP_OUTPUT / sw, CROP_OUTPUT / sh);
+            const dw = Math.max(1, Math.round(sw * scale));
+            const dh = Math.max(1, Math.round(sh * scale));
+            cctx.fillStyle = "#000";
+            cctx.fillRect(0, 0, CROP_OUTPUT, CROP_OUTPUT);
+            cctx.drawImage(videoEl, sx, sy, sw, sh, (CROP_OUTPUT - dw) / 2, (CROP_OUTPUT - dh) / 2, dw, dh);
+          }
+          raf = requestAnimationFrame(drawFrame);
+        };
+        drawFrame();
+        drawStop = () => {
+          running = false;
+          cancelAnimationFrame(raf);
+        };
+        const canvasStream = canvas.captureStream(30);
+        const canvasTrack = canvasStream.getVideoTracks()[0];
+        if (!canvasTrack) throw new Error("no-tracks");
+        vTrack = canvasTrack;
+      }
       let aTrack: MediaStreamTrack | undefined;
       if (audioMode === "attached" && audioEl) {
         const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -429,6 +634,7 @@ export function SoundStickerMaker() {
       toast(t.errorGeneric, "err");
     } finally {
       stopRecording();
+      drawStop?.();
       videoEl.pause();
       audioEl?.pause();
       videoEl.loop = wasLoop;
@@ -520,7 +726,7 @@ export function SoundStickerMaker() {
           </div>
         ) : (
           <>
-            <div className="mx-auto max-w-[480px] overflow-hidden rounded-3xl bg-black">
+            <div ref={videoWrapRef} className="relative mx-auto max-w-[480px] overflow-hidden rounded-3xl bg-black">
               <video
                 ref={videoRef}
                 src={videoUrl}
@@ -534,6 +740,35 @@ export function SoundStickerMaker() {
                 onPause={() => setPlaying(false)}
               />
               {audioUrl && <audio ref={audioRef} src={audioUrl} loop preload="auto" />}
+              {/* v17 — crop overlay: a draggable + resizable selection
+                  rectangle over the rendered picture. The masks dim the
+                  area outside the selection; the overlay itself lets
+                  clicks through except on the selection and its handle,
+                  so the native video controls stay usable. */}
+              {cropEnabled && videoDuration > 0 && cropBox.width > 0 && (
+                <div
+                  className="pointer-events-none absolute"
+                  style={{ left: cropBox.left, top: cropBox.top, width: cropBox.width, height: cropBox.height }}
+                  onPointerMove={cropPointerMove}
+                  onPointerUp={cropPointerUp}
+                  onPointerCancel={cropPointerUp}
+                >
+                  <div className="absolute bg-black/60" style={{ left: 0, top: 0, width: "100%", height: `${crop.y * 100}%` }} />
+                  <div className="absolute bg-black/60" style={{ left: 0, top: `${(crop.y + crop.h) * 100}%`, width: "100%", height: `${(1 - crop.y - crop.h) * 100}%` }} />
+                  <div className="absolute bg-black/60" style={{ left: 0, top: `${crop.y * 100}%`, width: `${crop.x * 100}%`, height: `${crop.h * 100}%` }} />
+                  <div className="absolute bg-black/60" style={{ left: `${(crop.x + crop.w) * 100}%`, top: `${crop.y * 100}%`, width: `${(1 - crop.x - crop.w) * 100}%`, height: `${crop.h * 100}%` }} />
+                  <div
+                    className="pointer-events-auto absolute touch-none cursor-move border-2 border-[#25D366]"
+                    style={{ left: `${crop.x * 100}%`, top: `${crop.y * 100}%`, width: `${crop.w * 100}%`, height: `${crop.h * 100}%` }}
+                    onPointerDown={(e) => cropPointerDown(e, "move")}
+                  >
+                    <div
+                      className="absolute -bottom-2 -right-2 h-5 w-5 touch-none cursor-nwse-resize rounded-sm border-2 border-[#25D366] bg-[#0B1020]"
+                      onPointerDown={(e) => cropPointerDown(e, "resize")}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
             <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-xs font-bold text-[var(--dim)]">
               <span>{videoFile?.name}</span>
@@ -594,6 +829,67 @@ export function SoundStickerMaker() {
                     {t.soundClipPreview}
                   </button>
                 </div>
+              </div>
+            )}
+            {/* v17 — spatial crop: pick WHERE in the frame (the clip above
+                picks WHEN). The export shows only the selected region. */}
+            {videoDuration > 0 && (
+              <div className="mx-auto mt-4 max-w-[480px] rounded-2xl bg-white/5 p-4 text-start">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm font-black">{t.soundCropTitle}</p>
+                  <button
+                    type="button"
+                    className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-bold ${cropEnabled ? "glass-soft" : "btn-primary"}`}
+                    onClick={toggleCrop}
+                  >
+                    {cropEnabled ? t.soundCropReset : t.soundCropEnable}
+                  </button>
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">{t.soundCropHint}</p>
+                {cropEnabled && (
+                  <>
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      {CROP_ASPECTS.map((a) => (
+                        <button
+                          key={a.id}
+                          type="button"
+                          onClick={() => applyCropAspect(a.id)}
+                          className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${cropAspect === a.id ? "bg-[#25D366] text-[#0B1020]" : "glass-soft"}`}
+                        >
+                          {a.id === "free" ? t.soundCropFree : a.id === "1:1" ? t.soundCropSquare : a.id === "9:16" ? t.soundCropPortrait : t.soundCropClassic}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="mt-3 grid grid-cols-4 gap-2 text-xs font-bold">
+                      {([
+                        ["x", t.soundCropX, Math.round(crop.x * 100), (v: number) => setCropField("x", v)],
+                        ["y", t.soundCropY, Math.round(crop.y * 100), (v: number) => setCropField("y", v)],
+                        ["w", t.soundCropW, Math.round(crop.w * 100), (v: number) => setCropField("w", v)],
+                        ["h", t.soundCropH, Math.round(crop.h * 100), (v: number) => setCropField("h", v)],
+                      ] as const).map(([key, label, value, set]) => (
+                        <label key={key} className="block">
+                          <span className="text-[var(--dim)]">{label}</span>
+                          <span className="mt-1 flex items-center gap-1">
+                            <input
+                              type="number"
+                              min={key === "w" || key === "h" ? 5 : 0}
+                              max={100}
+                              step={1}
+                              value={value}
+                              onChange={(e) => set(parseFloat(e.target.value))}
+                              className="w-full min-w-0 rounded-lg border border-white/15 bg-white/5 px-1 py-1 text-center text-xs"
+                              aria-label={label}
+                            />
+                            <span className="text-[var(--dim)]">{t.soundCropPercent}</span>
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                    {cropActive && (
+                      <p className="mt-2 text-xs font-bold text-[#25D366]">{t.soundCropActive}</p>
+                    )}
+                  </>
+                )}
               </div>
             )}
             {videoDuration > MAX_SOUND_SECONDS && (
