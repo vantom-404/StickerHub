@@ -439,8 +439,14 @@ alter default privileges in schema public
 
 grant select on public.categories to anon, authenticated;
 
-grant select on public.profiles to anon;
-grant select, insert, update on public.profiles to authenticated;
+grant select on public.profiles to anon, authenticated;
+-- IMPORTANT: profile writes are column-scoped. A table-level UPDATE grant
+-- would let any authenticated user change role='member' to role='admin'.
+-- Profile rows are created by the SECURITY DEFINER signup trigger; users
+-- may only edit their public profile fields.
+revoke insert, update on public.profiles from authenticated;
+grant update (display_name, username, bio, avatar_url)
+  on public.profiles to authenticated;
 
 grant select on public.sticker_packs to anon;
 grant select, insert, update, delete on public.sticker_packs to authenticated;
