@@ -27,6 +27,7 @@
   "assets": {
     "binding": "ASSETS",
     "directory": "./dist",
+    "run_worker_first": true,
     "not_found_handling": "single-page-application"
   },
   "vars": {

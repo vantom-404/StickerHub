@@ -35,6 +35,12 @@ export const FIELDS = {
     nameAr: { maxLength: 40, required: true },
     nameEn: { maxLength: 40, required: true },
   },
+  adminListStorage: {
+    prefix: { maxLength: 200 },
+  },
+  adminDeleteStorageFile: {
+    key: { maxLength: 500, required: true },
+  },
   adminUpdateSettings: {
     maxStickersPerPack: { type: "number", min: 3, max: 100, required: true },
     maxStickerBytes: { type: "number", min: 102400, max: 10485760, required: true },

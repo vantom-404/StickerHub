@@ -2,7 +2,7 @@
 // gallery, plus a quick "add a ready sticker" flow that publishes a single
 // PNG/WebP/JPG file straight into the gallery (no full pack needed).
 
-import { useRef, useState } from "react";
+import { memo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Download, Heart, ImagePlus, Images, Search, Sparkles, UploadCloud, Users, X,
@@ -13,7 +13,7 @@ import {
   fileToB64, formatBytes, loadImage, sniffImageKind, useApp, usePasteFiles,
   type GallerySticker, type Sticker,
 } from "./lib";
-import { EmptyState, SkeletonGrid, StickerLightbox } from "./components";
+import { EmptyState, SafeImg, SkeletonGrid, StickerLightbox } from "./components";
 
 
 const QUICK_EMOJIS = ["😀", "😂", "❤️", "🔥", "👍", "🎉", "😍", "🤣", "😎", "🙏", "💯", "✨"];
@@ -21,7 +21,7 @@ const QUICK_EMOJIS = ["😀", "😂", "❤️", "🔥", "👍", "🎉", "😍", 
 type GalleryType = "all" | "static" | "animated" | "audio";
 type GallerySort = "newest" | "popular" | "liked";
 
-function GalleryTile({
+const GalleryTile = memo(function GalleryTile({
   sticker,
   onOpen,
 }: {
@@ -45,15 +45,14 @@ function GalleryTile({
         type="button"
         className="checker relative block aspect-square w-full"
         onClick={() => onOpen(asSticker)}
-        aria-label={sticker.name || "sticker"}
       >
         {sticker.url ? (
-          <img src={sticker.url} alt={sticker.name} loading="lazy" className="h-full w-full object-contain p-2 transition-transform duration-300 group-hover:scale-105" />
+          <SafeImg src={sticker.url} alt={sticker.name || "sticker"} width={512} height={512} loading="lazy" className="h-full w-full object-contain p-2 transition-transform duration-300 group-hover:scale-105" />
         ) : (
           <span className="flex h-full items-center justify-center text-4xl">🖼️</span>
         )}
         {sticker.kind === "animated" && (
-          <span className="absolute end-1.5 top-1.5 rounded-full bg-black/55 px-1.5 py-0.5 text-[10px] font-bold text-[#25D366]">GIF</span>
+          <span className="absolute end-1.5 top-1.5 rounded-full bg-black/55 px-1.5 py-0.5 text-[10px] font-bold text-[#25D366]">{t.animatedBadge}</span>
         )}
         {sticker.isGalleryPack && (
           <span className="absolute start-1.5 top-1.5 flex items-center gap-0.5 rounded-full bg-[#25D366] px-1.5 py-0.5 text-[10px] font-black text-[#04150a]">
@@ -85,15 +84,16 @@ function GalleryTile({
         >
           {t.galleryFromPack}: {sticker.packName} ← {t.galleryViewPack}
         </button>
-        <div className="mt-1 flex items-center gap-2 text-[10px] font-bold text-[var(--dim)]">
-          <span className="flex items-center gap-0.5"><Download size={10} /> {sticker.downloadCount}</span>
-          <span className="flex items-center gap-0.5"><Heart size={10} /> {sticker.likeCount}</span>
-          <span>{formatBytes(sticker.sizeBytes)}</span>
+        {/* Meta wraps on narrow screens so counts never truncate (L-26). */}
+        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-bold text-[var(--dim)]">
+          <span className="flex shrink-0 items-center gap-0.5 whitespace-nowrap"><Download size={10} /> {sticker.downloadCount}</span>
+          <span className="flex shrink-0 items-center gap-0.5 whitespace-nowrap"><Heart size={10} /> {sticker.likeCount}</span>
+          <span className="whitespace-nowrap">{formatBytes(sticker.sizeBytes)}</span>
         </div>
       </div>
     </div>
   );
-}
+});
 
 /* ------------------------- Add ready sticker card ------------------------- */
 

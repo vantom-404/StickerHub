@@ -2,12 +2,14 @@
 // (AI vision or local chroma-key in the browser), canvas editor with
 // stroke/shadow/text/emoji/templates, pack details, export & publish.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, ClipboardPaste, Download, Eraser, Eye,
+ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, ClipboardPaste, Crop, Download, Eraser, Eye,
 ImagePlus, Layers, Redo2, Save, Send, Sparkles, Trash2, Undo2, Volume2, Wand2, X,
 } from "lucide-react";
+import { CROP_ASPECTS, CropMagnifier, CropOverlay, CropPreviewCanvas, measureContainBox, useCropTool } from "./cropTool";
+import { cropRegionToCanvas } from "./cropMath";
 import { api } from "./api";
 import { FIELDS } from "./fields";
 import {
@@ -16,7 +18,12 @@ fileToB64, formatBytes, loadImage, renderSticker, shareFiles, trimCanvas, useApp
 type StickerStyle, type TextLayer,
 } from "./lib";
 import { ImporterApps } from "./components";
-import { SoundStickerMaker } from "./SoundMaker";
+
+// SoundMaker is a separate view behind the sound-mode toggle: lazy-load it
+// so its MediaRecorder/crop code does not ship in the first paint (H-7).
+const SoundStickerMaker = lazy(() =>
+  import("./SoundMaker").then((m) => ({ default: m.SoundStickerMaker })),
+);
 
 
 interface Snapshot {
@@ -69,6 +76,16 @@ export function MakerPage() {
   });
   const [coverId, setCoverId] = useState<number | null>(null);
   const [compare, setCompare] = useState(false);
+  // v23 — image crop for the selected photo (shared ./cropTool): crops
+  // the ORIGINAL image at native resolution; bg removal can re-run after.
+  const [cropOpen, setCropOpen] = useState(false);
+  const makerCrop = useCropTool();
+  const [cropImgBox, setCropImgBox] = useState({ left: 0, top: 0, width: 0, height: 0 });
+  const [cropImgSize, setCropImgSize] = useState({ w: 0, h: 0 });
+  const [cropImgTick, setCropImgTick] = useState(0);
+  const [makerMagnifierAt, setMakerMagnifierAt] = useState<{ x: number; y: number } | null>(null);
+  const cropImgRef = useRef<HTMLImageElement>(null);
+  const cropWrapRef = useRef<HTMLDivElement>(null);
   const [textInput, setTextInput] = useState("");
   const [textSize, setTextSize] = useState(44);
   const [textColor, setTextColor] = useState("#ffffff");
@@ -100,7 +117,7 @@ export function MakerPage() {
   const refreshFinal = useCallback((item: MakerItem): MakerItem => {
     if (!item.source) return { ...item, finalUrl: "", finalSize: 0 };
     const canvas = renderSticker(item.source, item.style, item.texts);
-    return { ...item, finalUrl: canvas.toDataURL("image/png"), finalSize: 0, _canvas: canvas } as MakerItem & { _canvas?: HTMLCanvasElement };
+    return { ...item, finalUrl: canvas.toDataURL("image/png"), finalSize: 0 };
   }, []);
 
   const updateItem = useCallback((id: number, patch: Partial<MakerItem>, snapshot = false) => {
@@ -211,6 +228,65 @@ export function MakerPage() {
       toast(t.bgDone);
     } catch (e) {
       updateItem(item.id, { status: "error", error: (e as Error).message || t.bgFailed });
+    }
+  };
+
+  /* --------------------------- v23 image crop --------------------------- */
+
+  const measureMakerCropBox = () => {
+    const img = cropImgRef.current;
+    const wrap = cropWrapRef.current;
+    if (!img || !wrap) return;
+    setCropImgBox(measureContainBox(img, wrap));
+  };
+  useEffect(() => {
+    if (!cropOpen) return;
+    const onResize = () => measureMakerCropBox();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [cropOpen]);
+
+  const openMakerCrop = () => {
+    if (!selected) return;
+    makerCrop.enableCrop();
+    setCropOpen(true);
+    requestAnimationFrame(() => measureMakerCropBox());
+  };
+
+  const getMakerCropSource = () => {
+    const img = cropImgRef.current;
+    if (!img || !img.naturalWidth || !img.naturalHeight) return null;
+    return { el: img as unknown as CanvasImageSource, w: img.naturalWidth, h: img.naturalHeight };
+  };
+
+  // Crop the ORIGINAL at native resolution and replace the item's source
+  // with it (new File + object URL, so AI/chroma removal re-runs on the
+  // cropped photo). Zoom/rotation reset — they were tuned for the
+  // uncropped image; the reset is undoable via the existing undo stack.
+  const applyMakerCrop = async () => {
+    if (!selected) return;
+    try {
+      const img = await loadImage(selected.originalUrl);
+      const canvas = cropRegionToCanvas(img, img.naturalWidth, img.naturalHeight, makerCrop.crop);
+      const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, "image/png"));
+      if (!blob) { toast(t.errorGeneric, "err"); return; }
+      const file = new File([blob], selected.file.name.replace(/\.[^.]+$/, "") + "-crop.png", { type: "image/png" });
+      const url = URL.createObjectURL(file);
+      const oldUrl = selected.originalUrl;
+      updateItem(selected.id, {
+        file,
+        originalUrl: url,
+        source: canvas,
+        sourceUrl: canvas.toDataURL("image/png"),
+        mode: "original",
+        status: "done",
+        style: { ...defaultStyle },
+      }, true);
+      if (oldUrl.startsWith("blob:")) URL.revokeObjectURL(oldUrl);
+      setCropOpen(false);
+      toast(t.makerCropApplied);
+    } catch {
+      toast(t.errorGeneric, "err");
     }
   };
 
@@ -417,7 +493,11 @@ export function MakerPage() {
       </div>
 
       {soundMode ? (
-        <div className="mt-5"><SoundStickerMaker /></div>
+        <div className="mt-5">
+          <Suspense fallback={<div className="skeleton mt-5 h-64 w-full" />}>
+            <SoundStickerMaker />
+          </Suspense>
+        </div>
       ) : (
         <>
 
@@ -553,6 +633,111 @@ export function MakerPage() {
       )}
 
       {/* STEP 3 — editor */}
+      {step === 3 && selected && cropOpen && (
+        <div className="glass mt-5 rounded-3xl p-4">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-sm font-black">{t.makerCropTitle}</p>
+            <button type="button" className="glass-soft rounded-full px-3 py-1.5 text-xs font-bold" onClick={() => setCropOpen(false)}>
+              {t.makerCropCancel}
+            </button>
+          </div>
+          <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">{t.makerCropHint}</p>
+          <div ref={cropWrapRef} className="checker relative mx-auto mt-3 max-w-[440px] overflow-hidden rounded-2xl">
+            <img
+              ref={cropImgRef}
+              src={selected.originalUrl}
+              alt={selected.name}
+              className="max-h-[480px] w-full object-contain"
+              onLoad={(e) => {
+                setCropImgSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight });
+                setCropImgTick((v) => v + 1);
+                requestAnimationFrame(() => measureMakerCropBox());
+              }}
+            />
+            {cropImgBox.width > 0 && (
+              <CropOverlay
+                box={cropImgBox}
+                crop={makerCrop.crop}
+                aspect={makerCrop.cropAspect}
+                frameWidth={cropImgSize.w}
+                frameHeight={cropImgSize.h}
+                onChange={makerCrop.setCrop}
+                onNudge={makerCrop.nudge}
+                onHoverPoint={setMakerMagnifierAt}
+                labels={{ area: t.cropAreaLabel, move: t.cropMoveLabel, resize: t.cropResizeLabel }}
+              />
+            )}
+          </div>
+          <div className="mx-auto mt-3 flex max-w-[440px] flex-wrap gap-1.5">
+            {CROP_ASPECTS.map((a) => (
+              <button
+                key={a.id}
+                type="button"
+                onClick={() => makerCrop.applyCropAspect(a.id)}
+                className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${makerCrop.cropAspect === a.id ? "bg-[#25D366] text-[#0B1020]" : "glass-soft"}`}
+              >
+                {a.id === "free" ? t.soundCropFree : a.id === "1:1" ? t.soundCropSquare : a.id === "9:16" ? t.soundCropPortrait : t.soundCropClassic}
+              </button>
+            ))}
+          </div>
+          <div className="mx-auto mt-3 grid max-w-[440px] grid-cols-4 gap-2 text-xs font-bold">
+            {([
+              ["x", t.soundCropX, Math.round(makerCrop.crop.x * 1000) / 10, (v: number) => makerCrop.setCropField("x", v)],
+              ["y", t.soundCropY, Math.round(makerCrop.crop.y * 1000) / 10, (v: number) => makerCrop.setCropField("y", v)],
+              ["w", t.soundCropW, Math.round(makerCrop.crop.w * 1000) / 10, (v: number) => makerCrop.setCropField("w", v)],
+              ["h", t.soundCropH, Math.round(makerCrop.crop.h * 1000) / 10, (v: number) => makerCrop.setCropField("h", v)],
+            ] as const).map(([key, label, value, set]) => (
+              <label key={key} className="block">
+                <span className="text-[var(--dim)]">{label}</span>
+                <span className="mt-1 flex items-center gap-1">
+                  <input
+                    type="number"
+                    min={key === "w" || key === "h" ? 5 : 0}
+                    max={100}
+                    step={0.1}
+                    value={value}
+                    onChange={(e) => set(parseFloat(e.target.value))}
+                    className="w-full min-w-0 rounded-lg border border-white/15 bg-white/5 px-1 py-1 text-center text-xs"
+                    aria-label={label}
+                  />
+                  <span className="text-[var(--dim)]">{t.soundCropPercent}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+          <div className="mt-3 flex items-start justify-center gap-4">
+            <div className="text-center">
+              <CropPreviewCanvas
+                getSource={getMakerCropSource}
+                crop={makerCrop.crop}
+                redrawKey={cropImgTick}
+                className="h-28 w-28 rounded-xl border border-white/15 bg-black object-contain"
+              />
+              <p className="mt-1 text-[11px] font-bold text-[var(--dim)]">{t.cropPreview}</p>
+            </div>
+            <div className="text-center">
+              <CropMagnifier
+                getSource={getMakerCropSource}
+                center={makerMagnifierAt ?? { x: makerCrop.crop.x + makerCrop.crop.w / 2, y: makerCrop.crop.y + makerCrop.crop.h / 2 }}
+                crop={makerCrop.crop}
+                redrawKey={cropImgTick}
+                className="h-20 w-[150px] rounded-xl border border-white/15 bg-black"
+              />
+              <p className="mt-1 text-[11px] font-bold text-[var(--dim)]">{t.cropMagnifier}</p>
+            </div>
+          </div>
+          <p className="mt-2 text-center text-[11px] leading-relaxed text-[var(--dim)]">{t.cropSafeHint}</p>
+          <p className="mt-1 text-center text-[11px] leading-relaxed text-[var(--dim)]">{t.cropKeysHint}</p>
+          <div className="mt-3 flex items-center justify-center gap-2">
+            <button type="button" className="btn-primary rounded-full px-5 py-2.5 text-sm" onClick={() => void applyMakerCrop()}>
+              {t.makerCropApply}
+            </button>
+            <button type="button" className="glass-soft rounded-full px-5 py-2.5 text-sm font-bold" onClick={() => setCropOpen(false)}>
+              {t.makerCropCancel}
+            </button>
+          </div>
+        </div>
+      )}
       {step === 3 && selected && (
         <div className="mt-5 grid gap-4 md:grid-cols-[1fr_320px]">
           <div className="glass rounded-3xl p-4">
@@ -586,6 +771,9 @@ export function MakerPage() {
               <button type="button" className={`flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold ${compare ? "btn-primary" : "glass-soft"}`}
                 onClick={() => setCompare((v) => !v)}>
                 <Eye size={13} /> {t.compare}
+              </button>
+              <button type="button" className="glass-soft flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold" onClick={openMakerCrop}>
+                <Crop size={13} /> {t.makerCropTitle}
               </button>
             </div>
           </div>

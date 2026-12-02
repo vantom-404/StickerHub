@@ -272,6 +272,17 @@ export interface ActionDefs {
     request: { dataBase64: string; mimeType: string };
     response: { cutoutPngBase64: string };
   };
+  // v22 (H-10, Slice 1): Worker-routed uploads so magic bytes + size caps
+  // are enforced server-side. Added here so ActionDefs stays in parity
+  // with worker/src/actions.ts (M-9 parity test).
+  uploadPackZip: {
+    request: { packId: number; dataBase64: string };
+    response: { key: string; url: string };
+  };
+  uploadAvatar: {
+    request: { dataBase64: string; mimeType: string };
+    response: { avatarUrl: string };
+  };
   adminGetDashboard: {
     request: Empty;
     response: {
@@ -307,9 +318,52 @@ export interface ActionDefs {
         packId: number | null;
         stickerId: number | null;
         packName: string | null;
+        reporterName: string | null;
         createdAt: string;
       }>;
       recentDownloads: Array<{ id: number; kind: string; packName: string | null; createdAt: string }>;
+    };
+  };
+  adminResetUserPassword: {
+    request: { userId: string };
+    response: Ok;
+  };
+  adminListStorage: {
+    request: {
+      bucket: "sticker-images" | "sticker-packs" | "user-avatars";
+      prefix?: string;
+      limit?: number;
+      offset?: number;
+    };
+    response: {
+      bucket: string;
+      prefix: string;
+      entries: Array<{
+        name: string;
+        key: string;
+        size: number;
+        mimeType: string | null;
+        updatedAt: string | null;
+        isFolder: boolean;
+        referencedBy: "sticker" | "pack" | "avatar" | null;
+      }>;
+    };
+  };
+  adminDeleteStorageFile: {
+    request: { bucket: "sticker-images" | "sticker-packs" | "user-avatars"; key: string };
+    response: Ok;
+  };
+  adminListSecurityEvents: {
+    request: { limit?: number };
+    response: {
+      events: Array<{
+        id: number;
+        eventType: string;
+        userId: string | null;
+        ip: string | null;
+        details: Record<string, unknown>;
+        createdAt: string;
+      }>;
     };
   };
   adminReviewPack: {

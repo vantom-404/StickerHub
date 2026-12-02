@@ -2,7 +2,7 @@
 <html lang="ar" dir="rtl">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#0B1020" />
     <meta name="robots" content="index, follow" />
@@ -17,15 +17,15 @@
     <meta property="og:title" content="StickerHub – WhatsApp Stickers Maker &amp; Packs" />
     <meta property="og:description" content="أنشئ حزم ملصقات واتساب وشاركها مجاناً — صانع ملصقات، معرض أعضاء، وتنزيل مباشر. Create, organize and share WhatsApp sticker packs for free." />
     <meta property="og:url" content="https://hub.stikora.workers.dev/" />
-    <meta property="og:image" content="https://hub.stikora.workers.dev/icons/icon-512x512.png" />
-    <meta property="og:image:width" content="512" />
-    <meta property="og:image:height" content="512" />
+    <meta property="og:image" content="https://hub.stikora.workers.dev/og-image.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
     <meta property="og:locale" content="ar_AR" />
     <meta property="og:locale:alternate" content="en_US" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="StickerHub – WhatsApp Stickers Maker &amp; Packs" />
     <meta name="twitter:description" content="أنشئ حزم ملصقات واتساب وشاركها مجاناً — صانع ملصقات، معرض أعضاء، وتنزيل مباشر. Create, organize and share WhatsApp sticker packs for free." />
-    <meta name="twitter:image" content="https://hub.stikora.workers.dev/icons/icon-512x512.png" />
+    <meta name="twitter:image" content="https://hub.stikora.workers.dev/og-image.jpg" />
     <script type="application/ld+json">
     {
       "@context": "https://schema.org",
@@ -42,11 +42,23 @@
           "name": "StickerHub",
           "url": "https://hub.stikora.workers.dev/",
           "logo": "https://hub.stikora.workers.dev/icons/icon-512x512.png"
+        },
+        {
+          "@type": "WebApplication",
+          "name": "StickerHub",
+          "url": "https://hub.stikora.workers.dev/",
+          "applicationCategory": "MultimediaApplication",
+          "operatingSystem": "Web",
+          "inLanguage": ["ar", "en"],
+          "offers": {
+            "@type": "Offer",
+            "price": 0,
+            "priceCurrency": "USD"
+          }
         }
       ]
     }
     </script>
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="icon" type="image/x-icon" href="/favicon.ico" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
     <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png" />
@@ -84,6 +96,28 @@
         var obs = new MutationObserver(function () { if (root.childNodes.length > 0) { obs.disconnect(); hide(); } });
         obs.observe(root, { childList: true });
         window.addEventListener("load", function () { if (root.childNodes.length > 0) { obs.disconnect(); hide(); } });
+        // Fallback: if React still hasn't mounted after ~8s (e.g. a chunk
+        // failed to load), replace the splash with an error + retry instead
+        // of leaving the logo on screen forever.
+        setTimeout(function () {
+          if (done || root.childNodes.length > 0) return;
+          obs.disconnect();
+          splash.innerHTML = "";
+          var title = document.createElement("div");
+          title.className = "name";
+          title.textContent = "StickerHub";
+          var msg = document.createElement("div");
+          msg.setAttribute("style", "color:#F8FAFC;font:400 15px/1.6 system-ui,-apple-system,'Segoe UI',sans-serif;text-align:center;padding:0 24px");
+          msg.textContent = "تعذّر تحميل التطبيق — تحقق من اتصالك ثم أعد المحاولة. The app failed to load — check your connection and try again.";
+          var btn = document.createElement("button");
+          btn.setAttribute("type", "button");
+          btn.setAttribute("style", "background:#25D366;color:#04150a;border:0;border-radius:999px;padding:10px 22px;font:800 15px system-ui,sans-serif;cursor:pointer");
+          btn.textContent = "إعادة التحميل / Reload";
+          btn.addEventListener("click", function () { window.location.reload(); });
+          splash.appendChild(title);
+          splash.appendChild(msg);
+          splash.appendChild(btn);
+        }, 8000);
       })();
     </script>
   </body>

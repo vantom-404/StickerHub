@@ -22,6 +22,11 @@ export interface AuthUser {
   user_metadata?: Record<string, unknown>;
   /** ISO timestamp until which the user is banned (Auth Admin API), or null. */
   banned_until?: string | null;
+  /** Email-confirmation timestamp from GoTrue (ISO string, or null when
+   *  the user has not confirmed). PRESENCE matters: the property is only
+   *  set when GoTrue actually returned the field — an ABSENT property
+   *  means "unknown shape", not "unconfirmed" (see requireUserId). */
+  email_confirmed_at?: string | null;
 }
 
 export interface ProfileRow {

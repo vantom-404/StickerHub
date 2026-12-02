@@ -20,7 +20,75 @@ export type Route =
   | { name: "maker"; sound?: boolean }
   | { name: "categories" }
   | { name: "profile" }
-  | { name: "admin" };
+  | { name: "admin" }
+  | { name: "notFound" };
+
+/** Parse a URL (pathname + search) into a route; unknown paths → notFound. */
+export function parseRoute(pathname: string, search: string): Route {
+  const path = pathname.replace(/\/+$/, "") || "/";
+  const params = new URLSearchParams(search);
+  if (path === "/") return { name: "home" };
+  if (path === "/explore") {
+    const rawCat = params.get("category");
+    const catNum = rawCat === null ? null : Number(rawCat);
+    return {
+      name: "explore",
+      categoryId: catNum !== null && Number.isFinite(catNum) ? catNum : null,
+      query: params.get("q") ?? undefined,
+    };
+  }
+  if (path === "/gallery") return { name: "gallery" };
+  const packMatch = /^\/pack\/(\d+)$/.exec(path);
+  if (packMatch) return { name: "pack", packId: Number(packMatch[1]) };
+  if (path === "/upload") return { name: "upload" };
+  if (path === "/maker") return { name: "maker", sound: params.get("sound") === "1" };
+  if (path === "/categories") return { name: "categories" };
+  if (path === "/profile") return { name: "profile" };
+  if (path === "/admin") return { name: "admin" };
+  return { name: "notFound" };
+}
+
+/** Canonical URL string for a route. The current ?lang= param (if any) is
+ *  carried over so links and pushState stay in the same language; the
+ *  notFound route has no URL of its own and maps to "/". */
+export function routeUrl(route: Route): string {
+  const lang = new URLSearchParams(window.location.search).get("lang");
+  const params = new URLSearchParams();
+  if (lang === "ar" || lang === "en") params.set("lang", lang);
+  const withParams = (base: string, extra?: (p: URLSearchParams) => void) => {
+    const p = new URLSearchParams(params);
+    extra?.(p);
+    const qs = p.toString();
+    return qs ? `${base}?${qs}` : base;
+  };
+  switch (route.name) {
+    case "home":
+      return withParams("/");
+    case "explore":
+      return withParams("/explore", (p) => {
+        if (route.categoryId) p.set("category", String(route.categoryId));
+        if (route.query) p.set("q", route.query);
+      });
+    case "gallery":
+      return withParams("/gallery");
+    case "pack":
+      return withParams(`/pack/${route.packId}`);
+    case "upload":
+      return withParams("/upload");
+    case "maker":
+      return withParams("/maker", (p) => {
+        if (route.sound) p.set("sound", "1");
+      });
+    case "categories":
+      return withParams("/categories");
+    case "profile":
+      return withParams("/profile");
+    case "admin":
+      return withParams("/admin");
+    case "notFound":
+      return withParams("/");
+  }
+}
 
 export type GallerySticker = ApiResponse<typeof api, "getGallery">["stickers"][number];
 
@@ -38,7 +106,6 @@ interface AppState {
   route: Route;
   go: (r: Route) => void;
   toast: (text: string, kind?: "ok" | "err") => void;
-  toasts: Toast[];
   confirm: (text: string) => Promise<boolean>;
   user: BootstrapUser | null;
   categories: Category[];
@@ -71,17 +138,35 @@ export function AppProvider({
     if (param === "ar" || param === "en") return param;
     return (localStorage.getItem("sh-lang") as Lang) || "ar";
   });
-  const [route, setRoute] = useState<Route>({ name: "home" });
+  const [route, setRoute] = useState<Route>(() => parseRoute(window.location.pathname, window.location.search));
   const [toasts, setToasts] = useState<Toast[]>([]);
   const confirmRef = useRef<{ resolve: (v: boolean) => void; text: string } | null>(null);
   const [, force] = useState(0);
 
+  // Browser Back/Forward: re-parse the route from the URL.
+  useEffect(() => {
+    const onPopState = () => {
+      setRoute(parseRoute(window.location.pathname, window.location.search));
+      window.scrollTo({ top: 0 });
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
   const setLang = useCallback((l: Lang) => {
     localStorage.setItem("sh-lang", l);
+    // Keep the URL in sync so a refresh after toggling keeps the language.
+    const url = new URL(window.location.href);
+    url.searchParams.set("lang", l);
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
     setLangState(l);
   }, []);
 
   const go = useCallback((r: Route) => {
+    const url = routeUrl(r);
+    if (url !== window.location.pathname + window.location.search) {
+      window.history.pushState(null, "", url);
+    }
     setRoute(r);
     window.scrollTo({ top: 0 });
   }, []);
@@ -109,13 +194,12 @@ export function AppProvider({
       route,
       go,
       toast,
-      toasts,
       confirm,
       user,
       categories,
       settings,
     }),
-    [lang, route, go, toast, toasts, confirm, setLang, user, categories, settings],
+    [lang, route, go, toast, confirm, setLang, user, categories, settings],
   );
 
   const pending = confirmRef.current;
@@ -187,10 +271,6 @@ export function fileToB64(file: Blob): Promise<{ dataBase64: string; mimeType: s
   });
 }
 
-export function blobToB64(blob: Blob): Promise<string> {
-  return fileToB64(blob).then((r) => r.dataBase64);
-}
-
 export async function sniffImageKind(file: Blob): Promise<{ ok: boolean; kind: "static" | "animated"; mime: string }> {
   const buf = new Uint8Array(await file.slice(0, 64).arrayBuffer());
   const isPng = buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
@@ -213,6 +293,24 @@ export async function sniffImageKind(file: Blob): Promise<{ ok: boolean; kind: "
     return { ok: true, kind: animated ? "animated" : "static", mime: "image/webp" };
   }
   return { ok: false, kind: "static", mime: file.type };
+}
+
+/** Allow-list for pack ZIP links stored in the DB: only https: URLs on our
+ *  own Supabase project host or the Worker origin. Anything else (notably
+ *  a `javascript:` URL a malicious pack owner could store) returns null so
+ *  the caller renders plain text instead of a link (v18/F8a). */
+export function safeExternalUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:") return null;
+  const host = parsed.hostname.toLowerCase();
+  if (host === "hub.stikora.workers.dev" || host.endsWith(".supabase.co")) return url;
+  return null;
 }
 
 /**
@@ -250,13 +348,6 @@ export function formatBytes(n: number): string {
   return `${(n / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-export function formatDuration(sec: number): string {
-  if (!isFinite(sec) || sec <= 0) return "0:00";
-  const m = Math.floor(sec / 60);
-  const s = Math.floor(sec % 60);
-  return `${m}:${String(s).padStart(2, "0")}`;
-}
-
 export function downloadBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -272,10 +363,6 @@ export async function downloadUrl(url: string, filename: string) {
   const res = await fetch(url);
   const blob = await res.blob();
   downloadBlob(blob, filename);
-}
-
-export function packShareText(pack: Pack): string {
-  return `${pack.name} — StickerHub (${pack.stickerCount} stickers)`;
 }
 
 export function whatsAppShareUrl(text: string): string {

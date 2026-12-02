@@ -10,12 +10,23 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { ApiError, forbidden, unauthorized, type AuthUser, type ProfileRow } from "./types";
+import { logSecurityEvent } from "./audit";
 
 /** Per-request auth state, built once in index.ts and passed to handlers. */
 export interface RequestAuth {
   token: string | null;
   user: AuthUser | null;
+  /** Client IP from the CF-Connecting-IP header (for audit logging). */
+  ip?: string | null;
 }
+
+/** Thrown when a signed-in user has not confirmed their email yet. */
+export const EMAIL_UNVERIFIED_MESSAGE = "أكّد بريدك الإلكتروني أولاً";
+
+/** Set once the "email_confirmed_at absent" warning has been logged, so a
+ *  GoTrue response shape we do not recognise warns once per isolate
+ *  instead of on every authenticated request. */
+let warnedEmailConfirmedAbsent = false;
 
 export function getBearerToken(request: Request): string | null {
   const h = request.headers.get("authorization") ?? "";
@@ -26,6 +37,30 @@ export function getBearerToken(request: Request): string | null {
 export function requireUserId(auth: RequestAuth): string {
   if (!auth.user) throw unauthorized();
   assertNotBanned(auth.user);
+  // Email-verification enforcement (v18): a signed-in user whose email is
+  // NOT confirmed may not act. The check keys on the PRESENCE of
+  // email_confirmed_at in the GoTrue response (see verifyToken): when the
+  // field is present and null/empty the user is unconfirmed -> 403; when
+  // the field is ABSENT entirely the shape is unknown, so the request is
+  // allowed and a warning is logged once rather than locking users out on
+  // an unverified assumption.
+  // M-13 (v22 review): FAIL-CLOSED was considered and rejected — the
+  // GoTrue User type declares `email_confirmed_at?: string` (OPTIONAL),
+  // so absence is a legitimate shape (anonymous/phone users have no
+  // email confirmation at all), and the field's presence cannot be
+  // relied on from the type alone. The fail-open + loud-warning stands
+  // as the documented remaining risk; the real gate is Supabase Auth
+  // itself, which refuses sign-in before confirmation when
+  // autoconfirm is off (verified live in the v18 round-2 check).
+  if ("email_confirmed_at" in auth.user) {
+    if (!auth.user.email_confirmed_at) throw new ApiError(403, EMAIL_UNVERIFIED_MESSAGE);
+  } else if (!warnedEmailConfirmedAbsent) {
+    warnedEmailConfirmedAbsent = true;
+    console.warn(
+      "[stickerhub] email_confirmed_at absent from the Auth response; email-verification enforcement skipped (unknown shape) — first affected user:",
+      auth.user.id,
+    );
+  }
   return auth.user.id;
 }
 
@@ -62,23 +97,31 @@ export async function getOwnProfile(
   if (!auth.user) return null;
   const existing = await fetchProfile(anon, auth.user.id);
   if (existing) return existing;
+  // Banned users must not trigger profile writes: check BEFORE the
+  // service-client upsert below (a banned user whose row is missing must
+  // not get a fresh row written for them).
+  assertNotBanned(auth.user);
   // Best-effort backfill (the PG trigger normally creates this row on
   // signup; this only covers trigger lag / pre-trigger accounts).
+  // M-14: mirror the v18 S6 trigger (handle_new_user) exactly — the
+  // username default is meta.username or 'user_' + id[0:8], NEVER the
+  // email local-part (that was the S6 leak: a partial email disclosure
+  // via the public profiles). The '_<id[0:6]>' suffix matches the S6
+  // backfill statement, which always appends it.
   const meta = auth.user.user_metadata ?? {};
   const base =
     (typeof meta["username"] === "string" && meta["username"]) ||
-    (typeof meta["display_name"] === "string" && meta["display_name"]) ||
-    (auth.user.email ?? "").split("@")[0] ||
-    "user";
+    `user_${auth.user.id.slice(0, 8)}`;
   const displayName =
     (typeof meta["display_name"] === "string" && meta["display_name"]) || base;
+  const username = `${base}_${auth.user.id.slice(0, 6)}`;
   await service
     .from("profiles")
     .upsert(
       {
         id: auth.user.id,
         display_name: displayName,
-        username: `${base}_${auth.user.id.slice(0, 6)}`,
+        username,
         bio: "",
         avatar_url:
           typeof meta["avatar_url"] === "string" ? (meta["avatar_url"] as string) : null,
@@ -89,7 +132,7 @@ export async function getOwnProfile(
   return (await fetchProfile(service, auth.user.id)) ?? {
     id: auth.user.id,
     display_name: displayName,
-    username: base,
+    username,
     bio: "",
     avatar_url: null,
     role: "member",
@@ -121,7 +164,14 @@ export async function requireAdmin(
   const userId = requireUserId(auth);
   const profile = await fetchProfile(service, userId);
   if (profile) {
-    if (profile.role !== "admin") throw new ApiError(403, adminOnlyMessage);
+    if (profile.role !== "admin") {
+      await logSecurityEvent(
+        { service, userId, ip: auth.ip ?? null },
+        "admin_authz_denied",
+        { role: profile.role },
+      );
+      throw new ApiError(403, adminOnlyMessage);
+    }
     return profile;
   }
   // Service read failed (key missing/invalid, or the row does not exist yet).
@@ -131,6 +181,11 @@ export async function requireAdmin(
   // dashboard or a silent success downstream.
   const viaAnon = await fetchProfile(anon, userId);
   if (viaAnon?.role === "admin") throw new ApiError(503, SERVICE_UNAVAILABLE_MESSAGE);
+  await logSecurityEvent(
+    { service, userId, ip: auth.ip ?? null },
+    "admin_authz_denied",
+    { role: viaAnon?.role ?? null },
+  );
   throw new ApiError(403, adminOnlyMessage);
 }
 
@@ -143,6 +198,11 @@ export async function requirePackAccess(
 ): Promise<"owner" | "admin"> {
   const userId = requireUserId(auth);
   if (ownerId === userId) return "owner";
+  // A non-owner needs the admin check, which reads via the service client.
+  // If that client is dead the honest answer is 503 (service unavailable),
+  // not a misleading 403 — probe first so "service dead" and "not admin"
+  // stay distinguishable.
+  await assertServiceAvailable(service);
   const profile = await fetchProfile(service, userId);
   if (profile?.role === "admin") return "admin";
   throw forbidden(notOwnerMessage);

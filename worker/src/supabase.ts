@@ -13,7 +13,7 @@
 // is called explicitly with the request's token.
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import type { AuthUser, Env } from "./types";
+import { ApiError, type AuthUser, type Env } from "./types";
 
 export interface Clients {
   anon: SupabaseClient;
@@ -51,21 +51,48 @@ export async function verifyToken(
   try {
     const { data, error } = await anon.auth.getUser(token);
     if (error || !data.user) return null;
-    const u = data.user;
-    return {
-      id: u.id,
-      email: u.email ?? undefined,
-      user_metadata: (u.user_metadata ?? {}) as Record<string, unknown>,
-      banned_until: (u as { banned_until?: string | null }).banned_until ?? null,
+    const u = data.user as unknown as Record<string, unknown> & {
+      id: string;
+      email?: string | null;
+      user_metadata?: Record<string, unknown>;
+      banned_until?: string | null;
     };
+    const user: AuthUser = {
+      id: u.id,
+      email: typeof u.email === "string" ? u.email : undefined,
+      user_metadata: (u.user_metadata ?? {}) as Record<string, unknown>,
+      banned_until: (u.banned_until ?? null) as string | null,
+    };
+    // Preserve PRESENCE of email_confirmed_at: GoTrue returns it (an ISO
+    // string, or null when the user has not confirmed). If the field is
+    // absent entirely (older/unknown response shape) the property stays
+    // absent, so requireUserId can tell "unknown" from "unconfirmed"
+    // instead of locking users out on an unverified assumption.
+    if ("email_confirmed_at" in u) {
+      user.email_confirmed_at = (u.email_confirmed_at as string | null) ?? null;
+    }
+    return user;
   } catch {
     return null;
   }
 }
 
-/** Throw a PostgREST/Supabase error as a plain Error with its message. */
-export function throwIfError(error: { message: string } | null, fallback: string): void {
-  if (error) throw new Error(error.message || fallback);
+/** Throw a PostgREST/Supabase error as a curated ApiError (500) carrying
+ *  ONLY the caller-safe fallback message. The raw message (which can leak
+ *  table/column names and other schema details) is logged server-side and
+ *  never returned to the caller. */
+export function throwIfError(
+  error: { message: string; code?: string } | null,
+  fallback: string,
+): void {
+  if (error) {
+    console.error(
+      "[stickerhub] db error:",
+      fallback,
+      error.code ? `${error.code} ${error.message}` : error.message,
+    );
+    throw new ApiError(500, fallback);
+  }
 }
 
 /** True when the error means "table does not exist" (e.g. app_settings was

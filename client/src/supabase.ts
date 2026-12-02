@@ -13,7 +13,8 @@
 // image_url (public URL) and object_key (bucket path). Published packs are
 // readable anonymously; writes are owner-only under RLS.
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { createClient, type Session, type SupabaseClient } from "@supabase/supabase-js";
 
 export interface CloudConfig {
@@ -25,9 +26,17 @@ let configPromise: Promise<CloudConfig | null> | null = null;
 let clientCache: SupabaseClient | null = null;
 
 function envConfig(): CloudConfig | null {
-  const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
-  const url = env?.VITE_SUPABASE_URL?.trim();
-  const key = (env?.VITE_SUPABASE_PUBLISHABLE_KEY ?? env?.VITE_SUPABASE_ANON_KEY)?.trim();
+  // Direct literal import.meta.env access (same pattern as api.ts):
+  // Vite inlines these at build time. The previous indirect access
+  // through a cast object is equivalent in the bundle, but the literal
+  // form keeps the usage statically visible so a build that drops the
+  // vars is obvious. When the vars are absent from the build
+  // environment the config is null — the deploy MUST run the Vite build
+  // with VITE_SUPABASE_URL + VITE_SUPABASE_PUBLISHABLE_KEY set, or the
+  // client permanently reports "not configured" while the Worker works
+  // (v22 follow-up, finding 4: a var-less build was found in dist/).
+  const url = import.meta.env.VITE_SUPABASE_URL?.trim();
+  const key = (import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? import.meta.env.VITE_SUPABASE_ANON_KEY)?.trim();
   return url && key ? { url, publishableKey: key } : null;
 }
 
@@ -44,44 +53,219 @@ export async function getSupabase(): Promise<SupabaseClient | null> {
   const cfg = await loadCloudConfig();
   if (!cfg) return null;
   clientCache = createClient(cfg.url, cfg.publishableKey, {
-    auth: { persistSession: true, autoRefreshToken: true },
+    // PKCE flow (v18/F1): the auth code is exchanged server-side instead of
+    // landing as a live access_token/refresh_token in the URL fragment.
+    auth: { persistSession: true, autoRefreshToken: true, flowType: "pkce", detectSessionInUrl: true },
   });
   return clientCache;
 }
 
-/** React hook: cloud config + current Auth session (null when signed out
- *  or when Supabase is not configured). */
-export function useCloud() {
-  const [config, setConfig] = useState<CloudConfig | null | undefined>(undefined);
-  const [client, setClient] = useState<SupabaseClient | null>(null);
-  const [session, setSession] = useState<Session | null>(null);
+const AUTH_SEARCH_PARAMS = ["code", "state"];
+const AUTH_HASH_PARAMS = ["access_token", "refresh_token", "expires_in", "expires_at", "token_type", "type"];
 
-  useEffect(() => {
-    let alive = true;
-    let unsubscribe: (() => void) | null = null;
-    void (async () => {
-      const cfg = await loadCloudConfig();
-      if (!alive) return;
-      setConfig(cfg);
-      const sb = await getSupabase();
-      if (!alive) return;
-      setClient(sb);
-      if (sb) {
-        const { data } = await sb.auth.getSession();
-        if (alive) setSession(data.session);
-        const sub = sb.auth.onAuthStateChange((_event, next) => {
-          if (alive) setSession(next);
-        });
-        unsubscribe = () => sub.data.subscription.unsubscribe();
+/** Strip Supabase auth params from the URL after a session is established
+ *  (PKCE code exchange / recovery link), keeping every other param —
+ *  notably ?lang=ar/en. No-op when no auth params are present. */
+export function stripAuthParamsFromUrl(): void {
+  if (typeof window === "undefined") return;
+  const url = new URL(window.location.href);
+  let changed = false;
+  for (const key of AUTH_SEARCH_PARAMS) {
+    if (url.searchParams.has(key)) {
+      url.searchParams.delete(key);
+      changed = true;
+    }
+  }
+  if (url.hash) {
+    const hash = new URLSearchParams(url.hash.slice(1));
+    for (const key of AUTH_HASH_PARAMS) {
+      if (hash.has(key)) {
+        hash.delete(key);
+        changed = true;
       }
-    })();
-    return () => {
-      alive = false;
-      unsubscribe?.();
-    };
-  }, []);
+    }
+    const rest = hash.toString();
+    url.hash = rest ? `#${rest}` : "";
+  }
+  if (changed) window.history.replaceState(null, "", url.toString());
+}
 
-  return { config, client, session, user: session?.user ?? null };
+/** True when this page load arrived via a password-recovery link: the
+ *  recovery marker Supabase preserves in the redirect (?recovery=1, set by
+ *  the forgot-password sender and the admin reset action) or the legacy
+ *  ?type=recovery param. With PKCE the code exchange fires SIGNED_IN, never
+ *  PASSWORD_RECOVERY, so the event alone cannot detect a recovery arrival
+ *  (v20 fix for the new-password form not showing on first load). */
+const RECOVERY_FLAG_KEY = "sh-recovery";
+
+/** The recovery flag, persisted in sessionStorage so a reload mid-reset
+ *  (e.g. after the auto-navigate to the Account page drops ?recovery=1
+ *  from the URL) still shows the new-password form. Cleared on a
+ *  successful reset and on sign-out. sessionStorage can throw in strict
+ *  privacy modes — every access is guarded. */
+function recoveryFlagStored(): boolean {
+  try {
+    return typeof sessionStorage !== "undefined" && sessionStorage.getItem(RECOVERY_FLAG_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function setRecoveryFlagStored(): void {
+  try {
+    sessionStorage.setItem(RECOVERY_FLAG_KEY, "1");
+  } catch {
+    // Private mode: the flag simply won't survive a reload.
+  }
+}
+
+function clearRecoveryFlagStored(): void {
+  try {
+    sessionStorage.removeItem(RECOVERY_FLAG_KEY);
+  } catch {
+    // Ignore.
+  }
+}
+
+export function arrivedViaRecovery(): boolean {
+  if (typeof window === "undefined") return false;
+  const params = new URLSearchParams(window.location.search);
+  return params.has("recovery") || params.get("type") === "recovery" || recoveryFlagStored();
+}
+
+/** Remove the recovery marker from the URL (after the new password is set),
+ *  keeping every other param. */
+export function stripRecoveryMarkerFromUrl(): void {
+  if (typeof window === "undefined") return;
+  clearRecoveryFlagStored();
+  const url = new URL(window.location.href);
+  let changed = false;
+  for (const key of ["recovery", "type"]) {
+    if (url.searchParams.has(key)) {
+      url.searchParams.delete(key);
+      changed = true;
+    }
+  }
+  if (changed) window.history.replaceState(null, "", url.toString());
+}
+
+/* ----------------- singleton cloud state (v22, H-9) ----------------- */
+
+// H-9: useCloud() used to be instantiated 3× (Home, SupabaseCard,
+// ProfilePage), each running its own getSession() + onAuthStateChange
+// subscription with its own recoveryMode state — the triple subscription
+// was also the enabler of the H-6 recovery-form bug (the one-shot
+// PASSWORD_RECOVERY event fired into the Home instance and was lost).
+// There is now ONE module-level snapshot + ONE auth subscription shared
+// by every caller. The hook is a thin useSyncExternalStore view over it.
+//
+// Finding 1 (v22 follow-up — recovery form still not on first arrival):
+// the ?recovery=1 marker is captured ONCE at module scope, synchronously,
+// the moment this module loads — NOT inside any hook's async init — and
+// the initial snapshot already carries it, so EVERY consumer sees
+// recoveryMode=true on its very first render, before getSession() even
+// resolves. The marker is never stripped on mount (stripAuthParamsFromUrl
+// does not touch `recovery`); stripRecoveryMarkerFromUrl() runs only
+// after a successful password reset (pages-user.tsx).
+const RECOVERY_ARRIVAL = arrivedViaRecovery();
+if (RECOVERY_ARRIVAL) setRecoveryFlagStored();
+
+interface CloudSnapshot {
+  config: CloudConfig | null | undefined;
+  client: SupabaseClient | null;
+  session: Session | null;
+  recoveryMode: boolean;
+}
+
+let cloudSnapshot: CloudSnapshot = {
+  config: undefined,
+  client: null,
+  session: null,
+  recoveryMode: RECOVERY_ARRIVAL,
+};
+const cloudListeners = new Set<() => void>();
+let cloudStarted = false;
+let cloudQueryClient: QueryClient | null = null;
+
+function emitCloud(): void {
+  for (const listener of [...cloudListeners]) listener();
+}
+
+function setCloudSnapshot(patch: Partial<CloudSnapshot>): void {
+  cloudSnapshot = { ...cloudSnapshot, ...patch };
+  emitCloud();
+}
+
+function subscribeCloud(callback: () => void): () => void {
+  cloudListeners.add(callback);
+  return () => {
+    cloudListeners.delete(callback);
+  };
+}
+
+function getCloudSnapshot(): CloudSnapshot {
+  return cloudSnapshot;
+}
+
+/** Start the single shared session load + auth subscription (once per
+ *  page load, on the first useCloud() mount). Later mounts only refresh
+ *  the QueryClient reference used for the sign-out invalidation. */
+function ensureCloudStarted(queryClient: QueryClient): void {
+  cloudQueryClient = queryClient;
+  if (cloudStarted) return;
+  cloudStarted = true;
+  void (async () => {
+    const cfg = await loadCloudConfig();
+    setCloudSnapshot({ config: cfg });
+    const sb = await getSupabase();
+    if (!sb) return;
+    setCloudSnapshot({ client: sb });
+    const { data } = await sb.auth.getSession();
+    setCloudSnapshot({ session: data.session });
+    if (data.session) {
+      stripAuthParamsFromUrl();
+      // Recovery link, first arrival: the PKCE code exchange fires
+      // SIGNED_IN (not PASSWORD_RECOVERY), so the marker — already in
+      // the shared snapshot from module scope — is what the form reads.
+      // Re-asserted here so a late SIGNED_IN cannot clear it.
+      if (RECOVERY_ARRIVAL) setCloudSnapshot({ recoveryMode: true });
+    }
+    sb.auth.onAuthStateChange((event, next) => {
+      setCloudSnapshot({ session: next });
+      if (event === "PASSWORD_RECOVERY") setCloudSnapshot({ recoveryMode: true });
+      if (event === "SIGNED_IN" && next && RECOVERY_ARRIVAL) setCloudSnapshot({ recoveryMode: true });
+      if (event === "SIGNED_OUT") {
+        clearRecoveryFlagStored();
+        setCloudSnapshot({ recoveryMode: false });
+        // Stale identity/role must not survive sign-out (v18/F6).
+        void cloudQueryClient?.invalidateQueries();
+      }
+      if (next && (event === "SIGNED_IN" || event === "TOKEN_REFRESHED")) stripAuthParamsFromUrl();
+    });
+  })();
+}
+
+/** React hook: cloud config + current Auth session (null when signed out
+ *  or when Supabase is not configured). `recoveryMode` is true while the
+ *  user arrived via a password-recovery link and must set a new password.
+ *  All callers share one subscription and one session state (H-9). */
+export function useCloud() {
+  const queryClient = useQueryClient();
+  const snapshot = useSyncExternalStore(subscribeCloud, getCloudSnapshot);
+  useEffect(() => {
+    ensureCloudStarted(queryClient);
+  }, [queryClient]);
+  const setRecoveryMode = useCallback((value: boolean) => {
+    setCloudSnapshot({ recoveryMode: value });
+  }, []);
+  return {
+    config: snapshot.config,
+    client: snapshot.client,
+    session: snapshot.session,
+    user: snapshot.session?.user ?? null,
+    recoveryMode: snapshot.recoveryMode,
+    setRecoveryMode,
+  };
 }
 
 /* ---------------------------------- types ---------------------------------- */
@@ -234,7 +418,10 @@ export async function createCloudPack(args: {
   ownerId: string;
   name: string;
   description: string;
-  status: "draft" | "published";
+  // Direct (client-side) path may only create "draft" or "pending" — never
+  // "published": self-publishing is closed (v18/F3); publishing happens
+  // through the admin review queue (Worker).
+  status: "draft" | "pending";
 }): Promise<number> {
   const sb = await getSupabase();
   if (!sb) throw new Error("Cloud storage is not configured");
@@ -247,7 +434,7 @@ export async function createCloudPack(args: {
   return data.id as number;
 }
 
-export async function updateCloudPackStatus(packId: number, status: "draft" | "published"): Promise<void> {
+export async function updateCloudPackStatus(packId: number, status: "draft" | "pending"): Promise<void> {
   const sb = await getSupabase();
   if (!sb) throw new Error("Cloud storage is not configured");
   const { error } = await sb.from("sticker_packs").update({ status }).eq("id", packId);
@@ -261,16 +448,72 @@ export async function deleteCloudPack(packId: number): Promise<void> {
   if (error) throw new Error(error.message);
 }
 
-function extFor(mimeType: string, fallback: string): string {
-  if (mimeType.includes("webp")) return "webp";
-  if (mimeType.includes("png")) return "png";
-  if (mimeType.includes("jpeg") || mimeType.includes("jpg")) return "jpg";
-  if (mimeType.includes("zip")) return "zip";
-  return fallback;
+/* ------------------------- Worker action transport ------------------------ */
+
+// v22 (H-10): uploads no longer go direct to Storage. The direct paths
+// bypassed every Worker check (MIME allowlist, magic bytes, size caps,
+// the 30-stickers-per-pack cap) — any caller could push arbitrary bytes
+// into a public bucket with a client-chosen content type. Uploads now go
+// through the Worker base64 actions (addSticker / uploadPackZip /
+// uploadAvatar), which enforce all of it server-side.
+//
+// This duplicates the transport in api.ts on purpose: api.ts imports
+// getSupabase from this file, so importing api.ts here would be circular.
+// Keep the two in sync (POST {action, args} to <VITE_API_BASE>/<action>,
+// Bearer token from the session, server `{error}` messages thrown as Error).
+function apiBase(): string {
+  return (import.meta.env.VITE_API_BASE as string | undefined)?.replace(/\/$/, "") || "/api";
 }
 
-/** Upload one sticker file to the sticker-images bucket and insert its
- *  stickers row with image_url + object_key. Owner-only under RLS. */
+async function callWorkerAction<T>(action: string, args: unknown): Promise<T> {
+  const sb = await getSupabase();
+  if (!sb) throw new Error("Cloud storage is not configured");
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  try {
+    const { data } = await sb.auth.getSession();
+    const token = data.session?.access_token;
+    if (token) headers.authorization = `Bearer ${token}`;
+  } catch {
+    // No session: continue anonymous (the Worker answers 401 for writes).
+  }
+  let res: Response;
+  try {
+    res = await fetch(`${apiBase()}/${action}`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ action, args }),
+    });
+  } catch (e) {
+    throw new Error(e instanceof Error && e.message ? e.message : "تعذّر الاتصال بالخادم");
+  }
+  const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
+  if (!res.ok || (body && typeof body === "object" && "error" in body)) {
+    const raw = body && typeof body === "object" ? body.error : null;
+    throw new Error(
+      typeof raw === "string" && raw ? raw : `فشل الإجراء (${res.status || "خطأ"})`,
+    );
+  }
+  return body as T;
+}
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = typeof reader.result === "string" ? reader.result : "";
+      const comma = text.indexOf(",");
+      resolve(comma >= 0 ? text.slice(comma + 1) : text);
+    };
+    reader.onerror = () => reject(new Error("تعذّر قراءة الملف"));
+    reader.readAsDataURL(blob);
+  });
+}
+
+/** Upload one sticker via the Worker addSticker action (magic-byte +
+ *  size + per-pack-cap enforced server-side). Owner-only under RLS.
+ *  Same signature and return shape as the old direct-Storage version;
+ *  width/height are left to the Worker defaults (512) — the old direct
+ *  path never sent them either. */
 export async function uploadCloudSticker(args: {
   userId: string;
   packId: number;
@@ -280,79 +523,65 @@ export async function uploadCloudSticker(args: {
   kind: "static" | "animated";
   sortOrder: number;
 }): Promise<CloudSticker> {
-  const sb = await getSupabase();
-  if (!sb) throw new Error("Cloud storage is not configured");
-  const ext = extFor(args.blob.type, "webp");
-  const objectKey = `${args.userId}/${args.packId}/${Date.now()}-${args.sortOrder}.${ext}`;
-  const up = await sb.storage.from("sticker-images").upload(objectKey, args.blob, {
-    contentType: args.blob.type || "image/webp",
-    upsert: false,
+  // userId/sortOrder stay in the signature for existing callers; the
+  // Worker derives the owner from the session token and the order from
+  // the pack's current max sort_order.
+  void args.userId;
+  void args.sortOrder;
+  const dataBase64 = await blobToBase64(args.blob);
+  const res = await callWorkerAction<{
+    stickerId: number;
+    url: string | null;
+    objectKey: string;
+    sizeBytes: number;
+  }>("addSticker", {
+    packId: args.packId,
+    name: args.name,
+    emoji: args.emoji,
+    dataBase64,
+    mimeType: args.blob.type || "image/webp",
+    kind: args.kind,
   });
-  if (up.error) throw new Error(up.error.message);
-  const imageUrl = sb.storage.from("sticker-images").getPublicUrl(objectKey).data.publicUrl;
-  const { data, error } = await sb
-    .from("stickers")
-    .insert({
-      pack_id: args.packId,
-      name: args.name,
-      image_url: imageUrl,
-      object_key: objectKey,
-      bucket: "sticker-images",
-      mime_type: args.blob.type || "image/webp",
-      kind: args.kind,
-      size_bytes: args.blob.size,
-      emoji: args.emoji,
-      sort_order: args.sortOrder,
-    })
-    .select("id, pack_id, name, image_url, object_key, kind, emoji, size_bytes")
-    .single();
-  if (error) throw new Error(error.message);
   return {
-    id: data.id as number,
-    packId: data.pack_id as number,
-    name: (data.name as string) ?? "",
-    imageUrl: (data.image_url as string | null) ?? imageUrl,
-    objectKey: (data.object_key as string) ?? objectKey,
-    kind: (data.kind as string) ?? args.kind,
-    emoji: (data.emoji as string) ?? "",
-    sizeBytes: (data.size_bytes as number) ?? args.blob.size,
+    id: res.stickerId,
+    packId: args.packId,
+    name: args.name,
+    imageUrl: res.url,
+    objectKey: res.objectKey,
+    kind: args.kind,
+    emoji: args.emoji,
+    sizeBytes: res.sizeBytes,
   };
 }
 
-/** Upload a pack ZIP to the sticker-packs bucket and record it on the pack. */
+/** Upload a pack ZIP via the Worker uploadPackZip action (ZIP magic bytes
+ *  + 10 MB cap enforced server-side). Same signature and return shape as
+ *  the old direct-Storage version. */
 export async function uploadCloudPackZip(args: { userId: string; packId: number; zip: Blob }): Promise<string> {
-  const sb = await getSupabase();
-  if (!sb) throw new Error("Cloud storage is not configured");
-  const objectKey = `${args.userId}/${args.packId}/pack.zip`;
-  const up = await sb.storage.from("sticker-packs").upload(objectKey, args.zip, {
-    contentType: "application/zip",
-    upsert: true,
+  // userId stays in the signature for existing callers; the Worker
+  // derives the owner from the session token.
+  void args.userId;
+  const dataBase64 = await blobToBase64(args.zip);
+  const res = await callWorkerAction<{ key: string; url: string }>("uploadPackZip", {
+    packId: args.packId,
+    dataBase64,
   });
-  if (up.error) throw new Error(up.error.message);
-  const zipUrl = sb.storage.from("sticker-packs").getPublicUrl(objectKey).data.publicUrl;
-  const { error } = await sb
-    .from("sticker_packs")
-    .update({ zip_url: zipUrl, zip_object_key: objectKey })
-    .eq("id", args.packId);
-  if (error) throw new Error(error.message);
-  return zipUrl;
+  return res.url;
 }
 
-/** Upload an avatar to the user-avatars bucket and save it on the profile. */
+/** Upload an avatar via the Worker uploadAvatar action (image allowlist +
+ *  magic bytes + size cap enforced server-side). Same signature and return
+ *  shape as the old direct-Storage version. */
 export async function uploadCloudAvatar(args: { userId: string; file: File }): Promise<string> {
-  const sb = await getSupabase();
-  if (!sb) throw new Error("Cloud storage is not configured");
-  const ext = extFor(args.file.type, "png");
-  const objectKey = `${args.userId}/avatar.${ext}`;
-  const up = await sb.storage.from("user-avatars").upload(objectKey, args.file, {
-    contentType: args.file.type || "image/png",
-    upsert: true,
+  // userId stays in the signature for existing callers; the Worker
+  // derives the owner from the session token.
+  void args.userId;
+  const dataBase64 = await blobToBase64(args.file);
+  const res = await callWorkerAction<{ avatarUrl: string }>("uploadAvatar", {
+    dataBase64,
+    mimeType: args.file.type || "image/png",
   });
-  if (up.error) throw new Error(up.error.message);
-  const avatarUrl = sb.storage.from("user-avatars").getPublicUrl(objectKey).data.publicUrl;
-  const { error } = await sb.from("profiles").update({ avatar_url: avatarUrl }).eq("id", args.userId);
-  if (error) throw new Error(error.message);
-  return avatarUrl;
+  return res.avatarUrl;
 }
 
 export async function toggleCloudFavorite(args: { userId: string; packId: number }): Promise<boolean> {
@@ -374,20 +603,6 @@ export async function toggleCloudFavorite(args: { userId: string; packId: number
   return true;
 }
 
-export async function recordCloudDownload(args: { userId: string | null; packId: number }): Promise<void> {
-  const sb = await getSupabase();
-  if (!sb) return;
-  await sb.from("downloads").insert({ user_id: args.userId, pack_id: args.packId, kind: "pack_zip" });
-  // Best-effort counter bump (ignored when RLS/RPC does not allow it).
-  const { data } = await sb.from("sticker_packs").select("download_count").eq("id", args.packId).maybeSingle();
-  if (data) {
-    await sb
-      .from("sticker_packs")
-      .update({ download_count: ((data.download_count as number) ?? 0) + 1 })
-      .eq("id", args.packId);
-  }
-}
-
 /* ------------------------------- pack sync --------------------------------- */
 
 export interface SyncStickerInput {
@@ -396,46 +611,4 @@ export interface SyncStickerInput {
   name: string;
   emoji: string;
   kind: "static" | "animated";
-}
-
-function b64ToBlob(dataBase64: string, mimeType: string): Blob {
-  const bin = atob(dataBase64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return new Blob([bytes.buffer as ArrayBuffer], { type: mimeType });
-}
-
-/** Mirror a locally-created pack into Supabase: creates the pack row,
- *  uploads every sticker to Storage + inserts its row, then uploads the
- *  pack ZIP. Throws on failure so the caller can report it honestly. */
-export async function syncPackToCloud(args: {
-  userId: string;
-  name: string;
-  description: string;
-  stickers: SyncStickerInput[];
-  zip: Blob | null;
-}): Promise<number> {
-  const packId = await createCloudPack({
-    ownerId: args.userId,
-    name: args.name,
-    description: args.description,
-    status: "published",
-  });
-  for (let i = 0; i < args.stickers.length; i++) {
-    const s = args.stickers[i];
-    if (!s) continue;
-    await uploadCloudSticker({
-      userId: args.userId,
-      packId,
-      blob: b64ToBlob(s.dataBase64, s.mimeType),
-      name: s.name,
-      emoji: s.emoji,
-      kind: s.kind,
-      sortOrder: i,
-    });
-  }
-  if (args.zip) {
-    await uploadCloudPackZip({ userId: args.userId, packId, zip: args.zip });
-  }
-  return packId;
 }

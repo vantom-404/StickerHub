@@ -1,0 +1,58 @@
+-- ============================================================================
+-- StickerHub — downloads hardening, v19 (S9 follow-up)
+-- Run ONCE in the Supabase Dashboard → SQL Editor, project
+-- gaecvgfuiacnzdoxthgw, AFTER the v19 Worker deploy is live and verified.
+-- (The v19 Worker records downloads through the SERVICE client, so it is
+-- unaffected by this change. Running this BEFORE the v19 deploy would break
+-- the live Worker's anon-client insert — deploy first, revoke second.)
+-- It is IDEMPOTENT: safe to re-run.
+--
+-- What this fixes (preliminary review finding 4, v18 S9):
+--   The downloads table allowed INSERT from anon and authenticated, so
+--   anyone could POST rows directly to /rest/v1/downloads and inflate
+--   download statistics without downloading anything. The v19 code change
+--   routes ALL recording through the Worker action recordDownload (service
+--   client, target validated, banned users blocked, 30/min/IP rate limit
+--   with 429 + audit log), and the client no longer inserts directly.
+--   This file removes the direct path at the database layer:
+--     1. REVOKE INSERT on downloads from anon + authenticated.
+--     2. DROP the "anyone records downloads" INSERT policy, so even if a
+--        grant were ever re-added, RLS still denies direct inserts
+--        (no INSERT policy = deny; service_role bypasses RLS).
+--   What is NOT touched:
+--     * SELECT grants/policies (authenticated keeps SELECT for "users read
+--       own downloads"; the admin dashboard reads via the service client).
+--     * No data is deleted; existing download rows and counters are kept.
+-- ============================================================================
+
+revoke insert on public.downloads from anon, authenticated;
+drop policy if exists "anyone records downloads" on public.downloads;
+
+-- Verification (run after applying):
+--   SELECT grantee, privilege_type FROM information_schema.table_privileges
+--     WHERE table_schema = 'public' AND table_name = 'downloads'
+--     AND privilege_type = 'INSERT' ORDER BY grantee;
+--   -- expect: NO rows for anon / authenticated.
+--   SELECT policyname, cmd FROM pg_policies
+--     WHERE schemaname = 'public' AND tablename = 'downloads'
+--     ORDER BY policyname;
+--   -- expect: "anyone records downloads" GONE; "users read own downloads"
+--   -- (SELECT) still present.
+--   SELECT grantee, privilege_type FROM information_schema.table_privileges
+--     WHERE table_schema = 'public' AND table_name = 'downloads'
+--     AND privilege_type = 'SELECT' ORDER BY grantee;
+--   -- expect: authenticated SELECT still present (untouched).
+--
+-- Live checks afterwards (curl with the publishable key):
+--   1. Direct REST insert as anon must FAIL with 42501:
+--      POST .../rest/v1/downloads with {"pack_id": <id>, "kind": "pack_zip"}
+--      and apikey + Authorization: Bearer <publishable key>.
+--   2. Worker recordDownload must still record (anonymous + signed-in):
+--      POST https://hub.stikora.workers.dev/api/recordDownload
+--      {"action":"recordDownload","args":{"packId":<id>,"stickerId":null,"kind":"pack_zip"}}
+--      -> {"ok":true} and the pack's download_count increments by exactly 1.
+--   3. Flood: 40 rapid recordDownload calls from one IP -> 429s after the
+--      per-isolate bucket (30/min/IP) is drained; note live curl may hit
+--      different isolates, so 0x429 live does not disprove the limiter —
+--      the in-process Worker tests prove it.
+-- ============================================================================

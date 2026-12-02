@@ -1,17 +1,81 @@
 // Shared UI: category icons, pack cards, sticker tiles, audio player, skeletons.
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
 Cat, Download, Flag, Gamepad2, Heart, Laugh, MessageCircle, MoonStar, Music,
 PartyPopper, Pause, Play, Send, Smile, Sparkles, Star, Volume2,
-} from "lucide-react";
+ Mic, StopCircle,} from "lucide-react";
 import { api } from "./api";
 import { FIELDS } from "./fields";
 import {
 IMPORTER_APPS, downloadUrl, fetchFile, isAndroidDevice, isIOSDevice, shareFiles,
-useApp, type Pack, type Sticker,
+routeUrl, useApp, type Pack, type Route, type Sticker,
 } from "./lib";
+
+/** Fallback image for any pack/sticker image whose Storage object is
+ *  missing (C-2): a broken remote image never renders a broken-image icon. */
+export const FALLBACK_IMG = "/og-image.jpg";
+
+export function SafeImg({
+  src, alt, className, width, height, loading,
+}: {
+  src: string | null | undefined;
+  alt: string;
+  className?: string;
+  width?: number;
+  height?: number;
+  loading?: "lazy" | "eager";
+}) {
+  const [failed, setFailed] = useState(false);
+  const shown = !src || failed ? FALLBACK_IMG : src;
+  return (
+    <img
+      src={shown}
+      alt={alt}
+      className={className}
+      width={width}
+      height={height}
+      loading={loading}
+      onError={() => {
+        if (!failed) setFailed(true);
+      }}
+    />
+  );
+}
+
+/** Site footer (H-14): about text, internal links, copyright. No fake links —
+ *  every link navigates inside the app. Mounted by App.tsx (Slice 2). */
+export function Footer() {
+  const { t, go } = useApp();
+  const year = new Date().getFullYear();
+  const about = t.footerAbout;
+  const links: Array<{ label: string; route: Route }> = [
+    { label: t.home, route: { name: "home" } },
+    { label: t.explore, route: { name: "explore" } },
+    { label: t.categoriesTitle, route: { name: "categories" } },
+    { label: t.maker, route: { name: "maker" } },
+    { label: t.upload, route: { name: "upload" } },
+  ];
+  return (
+    <footer className="glass mt-10 rounded-[2rem] p-6">
+      <p className="text-sm leading-relaxed text-[#CBD5E1]">{about}</p>
+      <nav className="mt-4 flex flex-wrap gap-2" aria-label={t.explore}>
+        {links.map((l) => (
+          <button
+            key={l.route.name}
+            type="button"
+            className="glass-soft rounded-full px-4 py-2 text-sm font-bold"
+            onClick={() => go(l.route)}
+          >
+            {l.label}
+          </button>
+        ))}
+      </nav>
+      <p className="mt-4 text-xs font-bold text-[var(--dim)]">© {year} StickerHub</p>
+    </footer>
+  );
+}
 
 
 export function CategoryIcon({ icon, size = 20 }: { icon: string; size?: number }) {
@@ -127,7 +191,7 @@ export function AudioPlayer({ url, durationSec }: { url: string; durationSec: nu
   );
 }
 
-export function PackCard({ pack }: { pack: Pack }) {
+export const PackCard = memo(function PackCard({ pack }: { pack: Pack }) {
   const { go, t, lang, toast } = useApp();
   const queryClient = useQueryClient();
   const favMut = useMutation({
@@ -138,10 +202,10 @@ export function PackCard({ pack }: { pack: Pack }) {
   const cover = pack.coverUrl ?? pack.previewUrls[0];
   return (
     <div className="glass card-hover group relative overflow-hidden rounded-3xl text-start">
-      <button type="button" className="block w-full text-start" onClick={() => go({ name: "pack", packId: pack.id })} aria-label={pack.name}>
+      <button type="button" className="block w-full text-start" onClick={() => go({ name: "pack", packId: pack.id })}>
         <div className="checker relative aspect-[4/3] w-full overflow-hidden">
           {cover ? (
-            <img src={cover} alt={pack.name} loading="lazy" className="h-full w-full object-contain p-3 transition-transform duration-300 group-hover:scale-105" />
+            <SafeImg src={cover} alt={pack.name} width={512} height={512} loading="lazy" className="h-full w-full object-contain p-3 transition-transform duration-300 group-hover:scale-105" />
           ) : (
             <div className="flex h-full items-center justify-center text-5xl">🖼️</div>
           )}
@@ -163,21 +227,24 @@ export function PackCard({ pack }: { pack: Pack }) {
           {pack.previewUrls.length > 1 && (
             <div className="absolute bottom-2 start-2 flex gap-1">
               {pack.previewUrls.slice(1, 4).map((u, i) => (
-                <img key={i} src={u} alt="" loading="lazy" className="h-9 w-9 rounded-lg border border-white/25 bg-[#051F20]/70 object-contain p-0.5" />
+                <SafeImg key={i} src={u} alt="" width={512} height={512} loading="lazy" className="h-9 w-9 rounded-lg border border-white/25 bg-[#051F20]/70 object-contain p-0.5" />
               ))}
             </div>
           )}
         </div>
         <div className="p-3.5">
           <div className="flex items-start justify-between gap-2">
-            <h3 className="line-clamp-1 text-base font-extrabold">{pack.name}</h3>
+            {/* Pack titles are not section headings (M-20): a <p>, not an H3,
+                so the outline reflects sections, not cards. */}
+            <p className="line-clamp-1 text-base font-extrabold">{pack.name}</p>
           </div>
           <p className="mt-0.5 line-clamp-1 text-xs text-[var(--dim)]">
             {t.by} {pack.ownerName} · {pack.stickerCount} {t.stickersCount}
           </p>
-          <div className="mt-2.5 flex items-center gap-3 text-xs font-bold text-[var(--dim)]">
-            <span className="flex items-center gap-1"><Download size={13} /> {pack.downloadCount}</span>
-            <span className="flex items-center gap-1"><Heart size={13} /> {pack.likeCount}</span>
+          {/* Meta wraps on narrow screens so counts never truncate (L-26). */}
+          <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-bold text-[var(--dim)]">
+            <span className="flex shrink-0 items-center gap-1 whitespace-nowrap"><Download size={13} /> {pack.downloadCount}</span>
+            <span className="flex shrink-0 items-center gap-1 whitespace-nowrap"><Heart size={13} /> {pack.likeCount}</span>
             {(pack.categoryNameAr || pack.categoryNameEn) && (
               <span className="rounded-full bg-white/8 px-2 py-0.5">{lang === "ar" ? pack.categoryNameAr : pack.categoryNameEn}</span>
             )}
@@ -196,9 +263,9 @@ export function PackCard({ pack }: { pack: Pack }) {
       </button>
     </div>
   );
-}
+});
 
-export function StickerTile({
+export const StickerTile = memo(function StickerTile({
   sticker,
   onOpen,
 }: {
@@ -221,15 +288,14 @@ export function StickerTile({
         type="button"
         className="checker relative block aspect-square w-full"
         onClick={() => onOpen?.(sticker)}
-        aria-label={sticker.name || "sticker"}
       >
         {sticker.url ? (
-          <img src={sticker.url} alt={sticker.name} loading="lazy" className="h-full w-full object-contain p-2" />
+          <SafeImg src={sticker.url} alt={sticker.name || "sticker"} width={512} height={512} loading="lazy" className="h-full w-full object-contain p-2" />
         ) : (
           <span className="flex h-full items-center justify-center text-4xl">🖼️</span>
         )}
         {sticker.kind === "animated" && (
-          <span className="absolute end-1.5 top-1.5 rounded-full bg-black/55 px-1.5 py-0.5 text-[10px] font-bold text-[#25D366]">GIF</span>
+          <span className="absolute end-1.5 top-1.5 rounded-full bg-black/55 px-1.5 py-0.5 text-[10px] font-bold text-[#25D366]">{t.animatedBadge}</span>
         )}
         {sticker.audio && (
           <span className="absolute start-1.5 top-1.5 flex items-center gap-0.5 rounded-full bg-[#35577D] px-1.5 py-0.5 text-[10px] font-bold text-white">
@@ -262,7 +328,7 @@ export function StickerTile({
       <span className="sr-only">{t.downloads}: {sticker.downloadCount}</span>
     </div>
   );
-}
+});
 
 export function SkeletonGrid({ count = 6, aspect = "aspect-[4/3]" }: { count?: number; aspect?: string }) {
   return (
@@ -280,6 +346,30 @@ export function EmptyState({ text, action }: { text: string; action?: React.Reac
       <span className="text-4xl">🗂️</span>
       <p className="text-sm font-bold text-[var(--dim)]">{text}</p>
       {action}
+    </div>
+  );
+}
+
+/** Proper 404 page (v22, H-3/C-1): used for unknown routes (App shell)
+ *  AND for pack URLs whose pack does not exist or is not visible
+ *  (PackDetailPage). A dead pack link must say so and offer a way home —
+ *  not a generic "something went wrong" dead end. */
+export function NotFoundView() {
+  const { t, go } = useApp();
+  return (
+    <div className="flex min-h-[50vh] flex-col items-center justify-center gap-3 text-center">
+      <h1 className="text-3xl font-black">{t.notFoundTitle}</h1>
+      <p className="text-[var(--dim)]">{t.notFoundText}</p>
+      <a
+        href={routeUrl({ name: "home" })}
+        onClick={(e) => {
+          e.preventDefault();
+          go({ name: "home" });
+        }}
+        className="btn-primary rounded-full px-5 py-2.5 text-sm font-bold"
+      >
+        {t.notFoundHome}
+      </a>
     </div>
   );
 }
@@ -342,7 +432,7 @@ export function StickerLightbox({ sticker, onClose }: { sticker: Sticker; onClos
     <div className="fixed inset-0 z-[85] flex items-center justify-center bg-black/70 p-4" onClick={onClose}>
       <div className="glass fade-up w-full max-w-sm rounded-3xl p-4" onClick={(e) => e.stopPropagation()}>
         <div className="checker relative aspect-square overflow-hidden rounded-2xl">
-          {sticker.url && <img src={sticker.url} alt={sticker.name} className="h-full w-full object-contain p-3" />}
+          {sticker.url && <SafeImg src={sticker.url} alt={sticker.name} width={512} height={512} className="h-full w-full object-contain p-3" />}
           {sticker.emoji && <span className="absolute bottom-2 end-2 text-2xl">{sticker.emoji}</span>}
         </div>
         <p className="mt-3 text-center text-base font-extrabold">{sticker.name}</p>
@@ -450,4 +540,50 @@ export function ReportButton({ packId, stickerId }: { packId?: number; stickerId
       )}
     </>
   );
+}
+
+/* ------------------------------ audio recorder ------------------------------ */
+
+export function AudioRecorder({ onRecorded }: { onRecorded: (blob: Blob) => void }) {
+  const { t, toast } = useApp();
+  const [recording, setRecording] = useState(false);
+  const recRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+
+  const start = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const rec = new MediaRecorder(stream);
+      chunksRef.current = [];
+      rec.ondataavailable = (e) => { if (e.data.size) chunksRef.current.push(e.data); };
+      rec.onstop = () => {
+        stream.getTracks().forEach((tr) => tr.stop());
+        const blob = new Blob(chunksRef.current, { type: rec.mimeType || "audio/webm" });
+        if (blob.size > 0) onRecorded(blob);
+        setRecording(false);
+      };
+      recRef.current = rec;
+      rec.start();
+      setRecording(true);
+    } catch {
+      toast(t.errorGeneric, "err");
+    }
+  };
+
+  return recording ? (
+    <button type="button" className="flex items-center gap-1.5 rounded-full bg-[#dc2626] px-3 py-1.5 text-xs font-bold text-white" onClick={() => recRef.current?.stop()}>
+      <StopCircle size={14} /> {t.stopRecord} · {t.recording}
+    </button>
+  ) : (
+    <button type="button" className="glass-soft flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold" onClick={() => void start()}>
+      <Mic size={14} /> {t.recordAudio}
+    </button>
+  );
+}
+
+/** Playable preview for an audio file that is attached but not saved yet. */
+export function PendingAudio({ file }: { file: Blob }) {
+  const url = useMemo(() => URL.createObjectURL(file), [file]);
+  useEffect(() => () => URL.revokeObjectURL(url), [url]);
+  return <AudioPlayer url={url} durationSec={0} />;
 }

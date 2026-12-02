@@ -6,12 +6,43 @@
 //   * getBootstrap.user is nullable (anonymous visitors have no profile).
 // The getCloudConfig action is DELETED (dead — the client reads import.meta.env
 // only); removeBackground keeps its request/response contract but the handler
-// returns an "unavailable" error (see actions.ts).
+// returns an "unavailable" error (see actions.ts). The /api/presign endpoint
+// was DELETED in v22 (H-11: zero client callers, unthrottled upload-URL minter).
 
 import { z } from "zod";
 import { MAX_AUDIO_B64, MAX_IMAGE_B64 } from "./types";
 
 export const okResponse = z.object({ ok: z.literal(true) });
+
+/** MIME allowlists (v18, HIGH-4): the declared Content-Type of a base64
+ *  upload must be one of these — anything else is rejected at validation
+ *  time, before the bytes are stored in a public bucket. The decoded bytes
+ *  are ALSO sniffed server-side in actions.ts (magic bytes must match the
+ *  declared type). */
+export const IMAGE_MIME_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
+export const AUDIO_MIME_TYPES = [
+  "audio/mpeg",
+  "audio/ogg",
+  "audio/webm",
+  "audio/mp4",
+  "audio/x-m4a",
+] as const;
+/** Download-kind values actually sent by the client (verified by grep):
+ *  pack_zip (ZIP export), sticker (single-sticker download),
+ *  whatsapp_sticker (add-to-WhatsApp per sticker), whatsapp_add
+ *  (add-to-WhatsApp pack share) and whatsapp_share (wa.me share link).
+ *  Anything else is rejected at validation time (L-17). */
+export const DOWNLOAD_KINDS = [
+  "pack_zip",
+  "sticker",
+  "whatsapp_sticker",
+  "whatsapp_add",
+  "whatsapp_share",
+] as const;
+/** Base64 cap for a pack-ZIP upload (10 MB decoded, v22 H-10). */
+export const MAX_ZIP_B64 = 14_000_000;
+export const imageMimeType = z.enum(IMAGE_MIME_TYPES);
+export const audioMimeType = z.enum(AUDIO_MIME_TYPES);
 
 export const audioShape = z
   .object({
@@ -138,7 +169,7 @@ export const requestSchemas = {
     name: z.string().max(60).default(""),
     emoji: z.string().max(8).default(""),
     dataBase64: z.string().min(10).max(MAX_IMAGE_B64),
-    mimeType: z.string().max(60),
+    mimeType: imageMimeType,
     kind: z.enum(["static", "animated"]).default("static"),
     width: z.number().int().positive().max(4096).default(512),
     height: z.number().int().positive().max(4096).default(512),
@@ -158,7 +189,7 @@ export const requestSchemas = {
     name: z.string().trim().max(60).default(""),
     emoji: z.string().max(8).default(""),
     dataBase64: z.string().min(10).max(MAX_IMAGE_B64),
-    mimeType: z.string().max(60),
+    mimeType: imageMimeType,
     kind: z.enum(["static", "animated"]).default("static"),
     width: z.number().int().positive().max(4096).default(512),
     height: z.number().int().positive().max(4096).default(512),
@@ -166,7 +197,7 @@ export const requestSchemas = {
   attachAudio: z.object({
     stickerId: z.number().int().positive(),
     dataBase64: z.string().min(10).max(MAX_AUDIO_B64),
-    mimeType: z.string().max(60),
+    mimeType: audioMimeType,
     durationSec: z.number().min(0).max(3600).default(0),
   }),
   removeAudio: z.object({ stickerId: z.number().int().positive() }),
@@ -181,7 +212,7 @@ export const requestSchemas = {
   recordDownload: z.object({
     packId: z.number().int().positive().nullable().default(null),
     stickerId: z.number().int().positive().nullable().default(null),
-    kind: z.string().max(30).default("pack_zip"),
+    kind: z.enum(DOWNLOAD_KINDS).default("pack_zip"),
   }),
   reportContent: z.object({
     packId: z.number().int().positive().nullable().default(null),
@@ -192,11 +223,24 @@ export const requestSchemas = {
     displayName: z.string().trim().min(1).max(60),
     username: z.string().trim().min(2).max(30),
     bio: z.string().max(200).default(""),
-    avatar: z.object({ dataBase64: z.string().max(MAX_IMAGE_B64), mimeType: z.string() }).optional(),
+    avatar: z.object({ dataBase64: z.string().max(MAX_IMAGE_B64), mimeType: imageMimeType }).optional(),
   }),
   removeBackground: z.object({
     dataBase64: z.string().min(10).max(MAX_IMAGE_B64),
-    mimeType: z.string(),
+    mimeType: imageMimeType,
+  }),
+  // v22 (H-10): the client upload paths that used to go direct to Storage
+  // now go through the Worker so magic bytes + size caps are enforced.
+  // uploadPackZip stores a pack ZIP (PK\x03\x04, 10 MB cap) in the
+  // sticker-packs bucket; uploadAvatar stores a profile avatar
+  // (image allowlist + magic bytes, 2 MB cap via settings) in user-avatars.
+  uploadPackZip: z.object({
+    packId: z.number().int().positive(),
+    dataBase64: z.string().min(10).max(MAX_ZIP_B64),
+  }),
+  uploadAvatar: z.object({
+    dataBase64: z.string().min(10).max(MAX_IMAGE_B64),
+    mimeType: imageMimeType,
   }),
   adminGetDashboard: z.object({}),
   adminReviewPack: z.object({
@@ -224,6 +268,22 @@ export const requestSchemas = {
   }),
   adminUnbanUser: z.object({ userId: z.string().uuid() }),
   adminDeleteUser: z.object({ userId: z.string().uuid() }),
+  // v20: per-user password reset (recovery email via the service client),
+  // Storage management, and the security-events feed. All admin-only.
+  adminResetUserPassword: z.object({ userId: z.string().uuid() }),
+  adminListStorage: z.object({
+    bucket: z.enum(["sticker-images", "sticker-packs", "user-avatars"]),
+    prefix: z.string().trim().max(200).default(""),
+    limit: z.number().int().min(1).max(100).default(50),
+    offset: z.number().int().min(0).max(10000).default(0),
+  }),
+  adminDeleteStorageFile: z.object({
+    bucket: z.enum(["sticker-images", "sticker-packs", "user-avatars"]),
+    key: z.string().trim().min(1).max(500),
+  }),
+  adminListSecurityEvents: z.object({
+    limit: z.number().int().min(1).max(50).default(20),
+  }),
   adminUpdateSettings: z.object({
     maxStickersPerPack: z.number().int().min(3).max(100),
     maxStickerBytes: z.number().int().min(102400).max(10485760),
@@ -270,7 +330,15 @@ export const responseSchemas = {
   createPack: z.object({ packId: z.number() }),
   updatePack: okResponse,
   deletePack: okResponse,
-  addSticker: z.object({ stickerId: z.number(), url: z.string().nullable() }),
+  addSticker: z.object({
+    stickerId: z.number(),
+    url: z.string().nullable(),
+    // v22 (H-10): the object key + stored size, so the client upload
+    // helpers can keep returning a complete CloudSticker without a
+    // direct Storage call. Additive only — older clients ignore them.
+    objectKey: z.string(),
+    sizeBytes: z.number(),
+  }),
   updateSticker: okResponse,
   deleteSticker: okResponse,
   reorderStickers: okResponse,
@@ -302,6 +370,8 @@ export const responseSchemas = {
   reportContent: okResponse,
   updateProfile: okResponse,
   removeBackground: z.object({ cutoutPngBase64: z.string() }),
+  uploadPackZip: z.object({ key: z.string(), url: z.string() }),
+  uploadAvatar: z.object({ avatarUrl: z.string() }),
   adminGetDashboard: z.object({
     stats: z.object({
       users: z.number(),
@@ -338,6 +408,7 @@ export const responseSchemas = {
         packId: z.number().nullable(),
         stickerId: z.number().nullable(),
         packName: z.string().nullable(),
+        reporterName: z.string().nullable(),
         createdAt: z.string(),
       }),
     ),
@@ -358,5 +429,34 @@ export const responseSchemas = {
   adminBanUser: okResponse,
   adminUnbanUser: okResponse,
   adminDeleteUser: okResponse,
+  adminResetUserPassword: okResponse,
+  adminListStorage: z.object({
+    bucket: z.string(),
+    prefix: z.string(),
+    entries: z.array(
+      z.object({
+        name: z.string(),
+        key: z.string(),
+        size: z.number(),
+        mimeType: z.string().nullable(),
+        updatedAt: z.string().nullable(),
+        isFolder: z.boolean(),
+        referencedBy: z.enum(["sticker", "pack", "avatar"]).nullable(),
+      }),
+    ),
+  }),
+  adminDeleteStorageFile: okResponse,
+  adminListSecurityEvents: z.object({
+    events: z.array(
+      z.object({
+        id: z.number(),
+        eventType: z.string(),
+        userId: z.string().nullable(),
+        ip: z.string().nullable(),
+        details: z.record(z.string(), z.unknown()),
+        createdAt: z.string(),
+      }),
+    ),
+  }),
   adminUpdateSettings: okResponse,
 } as const;

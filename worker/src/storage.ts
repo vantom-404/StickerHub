@@ -51,7 +51,10 @@ export function publicUrl(env: Env, bucket: string, objectKey: string): string {
 }
 
 /** Upload bytes to a public bucket with the caller's JWT (storage RLS:
- *  first path segment must be the caller's uuid). Returns the public URL. */
+ *  first path segment must be the caller's uuid). Returns the public URL.
+ *  Upsert is off by default (unique timestamped keys); pass
+ *  `{ upsert: true }` for stable keys that are legitimately re-written,
+ *  e.g. the per-pack `pack.zip`. */
 export async function uploadFile(
   anon: SupabaseClient,
   env: Env,
@@ -59,10 +62,11 @@ export async function uploadFile(
   objectKey: string,
   bytes: Uint8Array,
   contentType: string,
+  opts?: { upsert?: boolean },
 ): Promise<string> {
   const { error } = await anon.storage.from(bucket).upload(objectKey, bytes, {
     contentType,
-    upsert: false,
+    upsert: opts?.upsert ?? false,
   });
   throwIfError(error, "تعذّر رفع الملف");
   return publicUrl(env, bucket, objectKey);
@@ -118,7 +122,9 @@ export async function saveSettings(
           "جدول app_settings غير موجود — شغّل ملف إعدادات التطبيق في SQL Editor أولاً",
         );
       }
-      throw new Error(error.message || "تعذّر حفظ الإعدادات");
+      // Raw message stays server-side (throwIfError logs it); the caller
+      // only sees the curated fallback, never schema details.
+      throwIfError(error, "تعذّر حفظ الإعدادات");
     }
   }
 }

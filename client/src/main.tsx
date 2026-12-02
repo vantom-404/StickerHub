@@ -35,3 +35,11 @@ createRoot(rootEl).render(
     </QueryClientProvider>
   </StrictMode>,
 );
+
+// M-10: offline app shell via a minimal service worker. Registration is
+// best-effort — a failure (e.g. non-HTTPS preview) must never break the app.
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js").catch(() => {
+    // Offline support unavailable; the app works online as before.
+  });
+}

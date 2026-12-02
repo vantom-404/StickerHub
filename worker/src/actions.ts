@@ -15,7 +15,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { z } from "zod";
-import { requestSchemas, type ActionName } from "./shapes";
+import { AUDIO_MIME_TYPES, IMAGE_MIME_TYPES, requestSchemas, type ActionName } from "./shapes";
 import {
   ApiError,
   badRequest,
@@ -33,7 +33,8 @@ import {
   type ReportRow,
   type StickerRow,
 } from "./types";
-import { assertNotBanned, assertServiceAvailable, fetchProfile, getOwnProfile, requireAdmin, requirePackAccess, requireUserId, type RequestAuth } from "./auth";
+import { assertNotBanned, assertServiceAvailable, fetchProfile, getOwnProfile, requireAdmin, requirePackAccess, requireUserId, SERVICE_UNAVAILABLE_MESSAGE, type RequestAuth } from "./auth";
+import { logSecurityEvent } from "./audit";
 import { decodeBase64, extForMime, getSettings, randomSuffix, saveSettings, uploadFile } from "./storage";
 import { throwIfError } from "./supabase";
 
@@ -42,9 +43,10 @@ export interface ActionCtx {
   auth: RequestAuth;
   anon: SupabaseClient;
   service: SupabaseClient;
-  /** Resolved read client for this request (service when its key works,
-   *  otherwise the caller's RLS-scoped anon client). Cached per request. */
-  readClient?: SupabaseClient;
+  /** Memoized per-request "is the caller an admin" check (one service
+   *  profile read, shared by the read-client fallback and the admin
+   *  read paths). */
+  adminCheck?: Promise<boolean>;
 }
 
 type Handler = (ctx: ActionCtx, args: never) => Promise<unknown>;
@@ -56,6 +58,101 @@ function handler<A extends ActionName>(
   return (ctx, args) => fn(ctx, args as never);
 }
 
+/* ------------------------- mime + magic-byte checks ------------------------ */
+
+/** Sniff the real image type from magic bytes. Returns null when the bytes
+ *  match no known image format. */
+function sniffImageMime(bytes: Uint8Array): (typeof IMAGE_MIME_TYPES)[number] | null {
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
+  ) {
+    return "image/png";
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg";
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 && // "RIFF"
+    bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50 // "WEBP"
+  ) {
+    return "image/webp";
+  }
+  return null;
+}
+
+/** Sniff the real audio type from magic bytes. MP3 (ID3 tag or frame sync),
+ *  Ogg ("OggS"), WebM/EBML, and MP4/M4A (an "ftyp" box at offset 4 — the
+ *  two share the container, so both audio/mp4 and audio/x-m4a accept it). */
+function sniffAudioMime(bytes: Uint8Array): (typeof AUDIO_MIME_TYPES)[number] | null {
+  if (bytes.length >= 3 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) {
+    return "audio/mpeg"; // ID3
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xff && (bytes[1]! & 0xe0) === 0xe0) {
+    return "audio/mpeg"; // MP3 frame sync
+  }
+  if (
+    bytes.length >= 4 &&
+    bytes[0] === 0x4f && bytes[1] === 0x67 && bytes[2] === 0x67 && bytes[3] === 0x53
+  ) {
+    return "audio/ogg"; // "OggS"
+  }
+  if (
+    bytes.length >= 4 &&
+    bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3
+  ) {
+    return "audio/webm"; // EBML
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70
+  ) {
+    return "audio/mp4"; // "ftyp" — MP4 and M4A share the container
+  }
+  return null;
+}
+
+/** Sniff a ZIP archive from magic bytes: local file header PK\x03\x04.
+ *  (Empty archives, PK\x05\x06, are rejected — the pack ZIPs this action
+ *  stores always contain sticker files.) */
+function isZipBytes(bytes: Uint8Array): boolean {
+  return (
+    bytes.length >= 4 &&
+    bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04
+  );
+}
+
+/** The declared Content-Type (already allowlisted by the Zod schema) must
+ *  match the magic bytes of the decoded payload — an attacker-controlled
+ *  Content-Type must never be stored in a public bucket on its own say-so. */
+function assertMimeMatchesBytes(
+  bytes: Uint8Array,
+  mimeType: string,
+  kind: "image" | "audio",
+): void {
+  const sniffed = kind === "image" ? sniffImageMime(bytes) : sniffAudioMime(bytes);
+  if (sniffed === null) throw badRequest("تعذّر التعرّف على نوع الملف");
+  const ok =
+    kind === "image"
+      ? sniffed === mimeType
+      : mimeType === "audio/mp4" || mimeType === "audio/x-m4a"
+        ? sniffed === "audio/mp4"
+        : sniffed === mimeType;
+  if (!ok) throw badRequest("نوع الملف لا يطابق محتواه");
+}
+
+/** A storage object key must live in the caller's own folder: the first
+ *  path segment is the caller's uuid, as required by the Storage policies.
+ *  The Worker builds its keys from the verified user id, so this is
+ *  defense-in-depth — it locks the invariant if key construction ever
+ *  changes. NOTE: updateSticker takes no object_key input and writes no
+ *  key, so there is nothing to check there; the key is constrained at
+ *  creation time (addSticker / addGallerySticker / attachAudio). */
+function assertOwnObjectKey(uid: string, key: string): void {
+  if (!key.startsWith(`${uid}/`)) throw badRequest("مسار الملف غير صالح");
+}
+
 /* ------------------------------- row helpers ------------------------------- */
 
 function asPackRows(data: unknown): PackRow[] {
@@ -65,39 +162,77 @@ function asStickerRows(data: unknown): StickerRow[] {
   return (Array.isArray(data) ? data : []) as StickerRow[];
 }
 
-/** The client to read with for this request: the service client when its
- *  key works, otherwise the caller's RLS-scoped anon client. The probe is
- *  one cheap categories read, cached on the request context. Reads never
- *  escalate privilege: anon reads stay gated by RLS (owner or public), so
- *  a caller still cannot see another user's drafts. With the secret set,
- *  behaviour is unchanged. */
-async function readClient(ctx: ActionCtx): Promise<SupabaseClient> {
-  if (ctx.readClient) return ctx.readClient;
-  const probe = await ctx.service.from("categories").select("id").limit(1);
-  ctx.readClient = probe.error ? ctx.anon : ctx.service;
-  return ctx.readClient;
+/** Is the verified caller an admin? One service-client profile read,
+ *  memoized on the request context. (The role is read server-side, never
+ *  trusted from the client.) */
+async function isCallerAdmin(ctx: ActionCtx): Promise<boolean> {
+  if (!ctx.auth.user) return false;
+  if (ctx.adminCheck === undefined) {
+    ctx.adminCheck = fetchProfile(ctx.service, ctx.auth.user.id).then(
+      (p) => p?.role === "admin",
+    );
+  }
+  return ctx.adminCheck;
+}
+
+/** The client to read with for this request. DEFAULT: the RLS-scoped anon
+ *  client, so reads stay gated by RLS (owner or public). The service
+ *  client is used ONLY when the caller passes admin:true AND the caller
+ *  is a verified admin AND the read needs cross-user visibility (an admin
+ *  reviewing someone else's pending pack). If the service client is dead
+ *  in that case, the honest answer is 503 — never a silent downgrade to
+ *  an anon read that would hide the pack and report "not found". */
+async function readClient(ctx: ActionCtx, opts?: { admin?: boolean }): Promise<SupabaseClient> {
+  if (opts?.admin && (await isCallerAdmin(ctx))) {
+    const probe = await ctx.service.from("categories").select("id").limit(1);
+    if (probe.error) throw new ApiError(503, SERVICE_UNAVAILABLE_MESSAGE);
+    return ctx.service;
+  }
+  return ctx.anon;
 }
 
 async function fetchPackById(ctx: ActionCtx, packId: number): Promise<PackRow | null> {
-  const client = await readClient(ctx);
-  const { data, error } = await client
+  const { data, error } = await ctx.anon
     .from("sticker_packs")
     .select("*")
     .eq("id", packId)
     .maybeSingle();
-  if (error) throw new Error(error.message);
-  return (data as PackRow | null) ?? null;
+  if (error) throwIfError(error, "تعذّر قراءة الحزمة");
+  if (data) return data as PackRow;
+  // Anon read missed (RLS hides other users' drafts): a verified admin
+  // may still need the row (e.g. editing/reviewing a pending pack), so
+  // retry once via the service client. Non-admins get null here.
+  if (ctx.auth.user && (await isCallerAdmin(ctx))) {
+    const retry = await ctx.service
+      .from("sticker_packs")
+      .select("*")
+      .eq("id", packId)
+      .maybeSingle();
+    if (retry.error) throwIfError(retry.error, "تعذّر قراءة الحزمة");
+    return (retry.data as PackRow | null) ?? null;
+  }
+  return null;
 }
 
 async function fetchStickerById(ctx: ActionCtx, stickerId: number): Promise<StickerRow | null> {
-  const client = await readClient(ctx);
-  const { data, error } = await client
+  const { data, error } = await ctx.anon
     .from("stickers")
     .select("*")
     .eq("id", stickerId)
     .maybeSingle();
-  if (error) throw new Error(error.message);
-  return (data as StickerRow | null) ?? null;
+  if (error) throwIfError(error, "تعذّر قراءة الملصق");
+  if (data) return data as StickerRow;
+  // Same admin fallback as fetchPackById (RLS hides other users' drafts).
+  if (ctx.auth.user && (await isCallerAdmin(ctx))) {
+    const retry = await ctx.service
+      .from("stickers")
+      .select("*")
+      .eq("id", stickerId)
+      .maybeSingle();
+    if (retry.error) throwIfError(retry.error, "تعذّر قراءة الملصق");
+    return (retry.data as StickerRow | null) ?? null;
+  }
+  return null;
 }
 
 async function getPackOrThrow(ctx: ActionCtx, packId: number): Promise<PackRow> {
@@ -105,6 +240,10 @@ async function getPackOrThrow(ctx: ActionCtx, packId: number): Promise<PackRow> 
   if (!pack) throw badRequest("الحزمة غير موجودة");
   return pack;
 }
+
+/** One generic message for "nonexistent" and "unpublished" (v18, LOW-2):
+ *  anonymous callers must not be able to tell the two apart. */
+export const PACK_NOT_VISIBLE_MESSAGE = "الحزمة غير موجودة أو غير منشورة بعد";
 
 /** Visibility exactly like getPack: published, or owner, or admin. */
 async function assertPackVisible(
@@ -118,8 +257,14 @@ async function assertPackVisible(
   if (uid) {
     const profile = await fetchProfile(service, uid);
     if (profile?.role === "admin") return true;
+    if (!profile) {
+      // No row AND no error is ambiguous: it could be "not an admin" or
+      // "the service client is dead". Probe so a dead service key surfaces
+      // as the honest 503 instead of a misleading "not published".
+      await assertServiceAvailable(service);
+    }
   }
-  throw badRequest("الحزمة غير منشورة بعد");
+  throw badRequest(PACK_NOT_VISIBLE_MESSAGE);
 }
 
 /** The client to write with for a pack the caller may edit: the RLS-scoped
@@ -329,6 +474,55 @@ function validateExactlyOneTarget(args: { packId?: number | null; stickerId?: nu
   if (hasPack && hasSticker) throw badRequest("حدد حزمة أو ملصقاً واحداً فقط");
 }
 
+/** The single target of a download/report must exist (one SELECT). */
+async function assertTargetExists(
+  ctx: ActionCtx,
+  args: { packId?: number | null; stickerId?: number | null },
+): Promise<void> {
+  if (args.packId != null) {
+    const pack = await fetchPackById(ctx, args.packId);
+    if (!pack) throw new ApiError(404, "الحزمة غير موجودة");
+  } else if (args.stickerId != null) {
+    const sticker = await fetchStickerById(ctx, args.stickerId);
+    if (!sticker) throw new ApiError(404, "الملصق غير موجود");
+  }
+}
+
+/** M-11: a like/favorite target must exist AND be visible to the caller
+ *  (published, or owned by the caller, or the caller is an admin) — a
+ *  like on someone else's draft/rejected pack must not succeed and must
+ *  not bump its hidden counter. Uses the same generic "not visible"
+ *  message as getPack so existence and visibility stay indistinguishable. */
+async function assertLikeTargetVisible(
+  ctx: ActionCtx,
+  args: { packId?: number | null; stickerId?: number | null },
+): Promise<void> {
+  await assertTargetExists(ctx, args);
+  let pack: PackRow | null = null;
+  if (args.packId != null) {
+    pack = await fetchPackById(ctx, args.packId);
+  } else if (args.stickerId != null) {
+    const sticker = await fetchStickerById(ctx, args.stickerId);
+    if (sticker) pack = await fetchPackById(ctx, sticker.pack_id);
+  }
+  if (!pack) throw badRequest(PACK_NOT_VISIBLE_MESSAGE);
+  await assertPackVisible(ctx.service, ctx.auth, pack);
+}
+
+/** L-18: a categoryId must reference an existing category (400), not hit
+ *  the FK and surface as a generic 500. Null/undefined means "no
+ *  category" and is always valid. */
+async function assertCategoryExists(ctx: ActionCtx, categoryId: number | null | undefined): Promise<void> {
+  if (categoryId == null) return;
+  const { data, error } = await ctx.anon
+    .from("categories")
+    .select("id")
+    .eq("id", categoryId)
+    .limit(1);
+  throwIfError(error, "تعذّر قراءة التصنيفات");
+  if (!Array.isArray(data) || data.length === 0) throw badRequest("التصنيف غير موجود");
+}
+
 function isUniqueViolation(error: { code?: string } | null): boolean {
   return !!error && error.code === "23505";
 }
@@ -383,9 +577,15 @@ export const actions: Record<ActionName, Handler> = {
     const profile = await getOwnProfile(ctx.anon, ctx.service, ctx.auth);
     let avatarUrl = profile?.avatar_url ?? null;
     if (args.avatar) {
+      const settings = await getSettings(ctx.service);
       const bytes = decodeBase64(args.avatar.dataBase64);
+      // Decoded-size cap: avatars share the sticker size cap
+      // (settings.maxStickerBytes, default 2 MB) — same budget, one rule.
+      if (bytes.byteLength > settings.maxStickerBytes) throw badRequest("حجم الصورة أكبر من الحد المسموح");
+      assertMimeMatchesBytes(bytes, args.avatar.mimeType, "image");
       const ext = extForMime(args.avatar.mimeType, "png");
       const key = `${userId}/${Date.now()}.${ext}`;
+      assertOwnObjectKey(userId, key);
       avatarUrl = await uploadFile(ctx.anon, ctx.env, "user-avatars", key, bytes, args.avatar.mimeType);
     }
     const { error } = await ctx.anon
@@ -397,6 +597,12 @@ export const actions: Record<ActionName, Handler> = {
         avatar_url: avatarUrl,
       })
       .eq("id", userId);
+    // L-15: a taken username is a 400 with a clear message, not a 500.
+    // (The avatar above may already have been uploaded when this fires;
+    // the orphaned file is harmless — the profile keeps the old avatar.)
+    if (error && isUniqueViolation(error)) {
+      throw new ApiError(400, "اسم المستخدم محجوز");
+    }
     throwIfError(error, "تعذّر تحديث الملف الشخصي");
     return { ok: true as const };
   }),
@@ -456,7 +662,12 @@ export const actions: Record<ActionName, Handler> = {
     const { data: pubIdsData } = await ctx.anon
       .from("sticker_packs")
       .select("id")
-      .eq("status", "published");
+      .eq("status", "published")
+      // Bounded scan (v18): 1000 is PostgREST's own default max-rows cap,
+      // so totals saturate there on very large tables; the section lists
+      // below are already capped at 8/6/12.
+      .order("id", { ascending: false })
+      .limit(1000);
     const publishedIds = asPackRows(pubIdsData).map((r) => r.id);
     const { data: recentData } = publishedIds.length
       ? await ctx.anon
@@ -467,10 +678,14 @@ export const actions: Record<ActionName, Handler> = {
           .limit(12)
       : { data: [] as StickerRow[] };
     const { data: stickerCountData } = publishedIds.length
-      ? await ctx.anon.from("stickers").select("id").in("pack_id", publishedIds)
+      ? await ctx.anon.from("stickers").select("id").in("pack_id", publishedIds).limit(1000)
       : { data: [] as StickerRow[] };
-    const { data: dlData } = await ctx.anon.from("sticker_packs").select("download_count");
-    const { data: userData } = await ctx.anon.from("profiles").select("id");
+    const { data: dlData } = await ctx.anon
+      .from("sticker_packs")
+      .select("download_count")
+      .eq("status", "published")
+      .limit(1000);
+    const { data: userData } = await ctx.anon.from("profiles").select("id").limit(1000);
     return {
       latest: await shapePacks(ctx.anon, asPackRows(latestData), userId),
       topDownloaded: await shapePacks(ctx.anon, asPackRows(topDlData), userId),
@@ -480,7 +695,8 @@ export const actions: Record<ActionName, Handler> = {
       totals: {
         packs: publishedIds.length,
         stickers: Array.isArray(stickerCountData) ? stickerCountData.length : 0,
-        // Sums ALL packs (not only published) — as before.
+        // L-14: the public homepage total counts published packs only —
+        // draft/pending packs must not inflate it.
         downloads: asPackRows(dlData).reduce((s, p) => s + p.download_count, 0),
         users: Array.isArray(userData) ? userData.length : 0,
       },
@@ -489,6 +705,10 @@ export const actions: Record<ActionName, Handler> = {
 
   listPacks: handler("listPacks", async (ctx, args) => {
     const userId = ctx.auth.user?.id ?? null;
+    // DB-level cap (v18): the response cap is args.limit (max 60), so the
+    // query itself is bounded at 60 rows, ordered by the requested sort so
+    // the cap keeps the right rows instead of an arbitrary 60.
+    const sortCol = args.sort === "popular" ? "download_count" : args.sort === "liked" ? "like_count" : "id";
     let rows: PackRow[];
     if (args.scope === "mine") {
       const uid = requireUserId(ctx.auth);
@@ -496,7 +716,8 @@ export const actions: Record<ActionName, Handler> = {
         .from("sticker_packs")
         .select("*")
         .eq("owner_id", uid)
-        .order("id", { ascending: false });
+        .order(sortCol, { ascending: false })
+        .limit(60);
       throwIfError(error, "تعذّر قراءة الحزم");
       rows = asPackRows(data);
     } else if (args.scope === "favorites") {
@@ -504,7 +725,8 @@ export const actions: Record<ActionName, Handler> = {
       const { data: favData, error: favError } = await ctx.anon
         .from("favorites")
         .select("pack_id")
-        .eq("user_id", uid);
+        .eq("user_id", uid)
+        .limit(60);
       throwIfError(favError, "تعذّر قراءة المفضلة");
       const ids = ((Array.isArray(favData) ? favData : []) as FavoriteRow[])
         .map((f) => f.pack_id)
@@ -517,14 +739,15 @@ export const actions: Record<ActionName, Handler> = {
           .select("*")
           .eq("status", "published")
           .in("id", ids)
-          .order("id", { ascending: false });
+          .order(sortCol, { ascending: false })
+          .limit(60);
         throwIfError(error, "تعذّر قراءة الحزم");
         rows = asPackRows(data);
       }
     } else {
       let q = ctx.anon.from("sticker_packs").select("*").eq("status", "published");
       if (args.categoryId) q = q.eq("category_id", args.categoryId);
-      const { data, error } = await q.order("id", { ascending: false });
+      const { data, error } = await q.order(sortCol, { ascending: false }).limit(60);
       throwIfError(error, "تعذّر قراءة الحزم");
       rows = asPackRows(data);
     }
@@ -545,10 +768,21 @@ export const actions: Record<ActionName, Handler> = {
     const { data: pubIdsData } = await ctx.anon
       .from("sticker_packs")
       .select("id")
-      .eq("status", "published");
+      .eq("status", "published")
+      // Bounded id list (v18): 1000 is PostgREST's default max-rows cap.
+      .order("id", { ascending: false })
+      .limit(1000);
     const publishedIds = asPackRows(pubIdsData).map((r) => r.id);
     if (publishedIds.length === 0) return { stickers: [] };
-    const { data, error } = await ctx.anon.from("stickers").select("*").in("pack_id", publishedIds);
+    // DB-level cap (v18): the response cap is args.limit (max 80), ordered
+    // by the requested sort so the cap keeps the right rows.
+    const sortCol = args.sort === "popular" ? "download_count" : args.sort === "liked" ? "like_count" : "id";
+    const { data, error } = await ctx.anon
+      .from("stickers")
+      .select("*")
+      .in("pack_id", publishedIds)
+      .order(sortCol, { ascending: false })
+      .limit(80);
     throwIfError(error, "تعذّر قراءة الملصقات");
     let rows = asStickerRows(data);
     if (args.scope === "favorites") {
@@ -582,15 +816,27 @@ export const actions: Record<ActionName, Handler> = {
     const { data: pubData } = await ctx.anon
       .from("sticker_packs")
       .select("*")
-      .eq("status", "published");
+      .eq("status", "published")
+      // Bounded (v18): 1000 is PostgREST's default max-rows cap; the
+      // sticker query below is capped at the 120 response cap.
+      .order("id", { ascending: false })
+      .limit(1000);
     const published = asPackRows(pubData);
     if (published.length === 0) return { stickers: [], totals: { stickers: 0, members: 0, downloads: 0 } };
     const packById = new Map(published.map((p) => [p.id, p]));
     const publishedIds = published.map((p) => p.id);
+    // DB-level cap (v18): the response cap is args.limit (max 120),
+    // ordered by the requested sort so the cap keeps the right rows.
+    // (Tradeoff, same as getHome: the totals below are computed from this
+    // capped working set, so they saturate at 120 on very large galleries
+    // instead of scanning every sticker row.)
+    const sortCol = args.sort === "popular" ? "download_count" : args.sort === "liked" ? "like_count" : "id";
     const { data: stickerData, error } = await ctx.anon
       .from("stickers")
       .select("*")
-      .in("pack_id", publishedIds);
+      .in("pack_id", publishedIds)
+      .order(sortCol, { ascending: false })
+      .limit(120);
     throwIfError(error, "تعذّر قراءة المعرض");
     const base = await shapeStickers(ctx.anon, asStickerRows(stickerData), userId);
     const ownerIds = [...new Set(published.map((p) => p.owner_id))];
@@ -636,9 +882,15 @@ export const actions: Record<ActionName, Handler> = {
 
   getPack: handler("getPack", async (ctx, args) => {
     const userId = ctx.auth.user?.id ?? null;
-    const pack = await getPackOrThrow(ctx, args.packId);
+    // Generic message for a missing pack too (LOW-2): callers must not be
+    // able to distinguish "nonexistent" from "unpublished".
+    const pack = await fetchPackById(ctx, args.packId);
+    if (!pack) throw badRequest(PACK_NOT_VISIBLE_MESSAGE);
     await assertPackVisible(ctx.service, ctx.auth, pack);
-    const rc = await readClient(ctx);
+    // Admins reviewing someone else's unpublished pack read via the
+    // service client; everyone else reads via RLS (owner or published).
+    const needsService = pack.status !== "published" && pack.owner_id !== userId;
+    const rc = await readClient(ctx, { admin: needsService });
     const { data: stickerData, error } = await rc
       .from("stickers")
       .select("*")
@@ -658,6 +910,8 @@ export const actions: Record<ActionName, Handler> = {
 
   createPack: handler("createPack", async (ctx, args) => {
     const userId = requireUserId(ctx.auth);
+    // L-18: the category must exist (400), not fail on the FK as a 500.
+    await assertCategoryExists(ctx, args.categoryId);
     const { data, error } = await ctx.anon
       .from("sticker_packs")
       .insert({
@@ -679,12 +933,25 @@ export const actions: Record<ActionName, Handler> = {
     requireUserId(ctx.auth);
     const pack = await getPackOrThrow(ctx, args.packId);
     const access = await requirePackEdit(ctx, pack, "لا تملك صلاحية تعديل هذه الحزمة");
+    // L-18: a new categoryId must reference an existing category (400).
+    if (args.categoryId !== undefined) await assertCategoryExists(ctx, args.categoryId);
     const client = writeClient(ctx, access);
     const patch: Record<string, unknown> = {};
     if (args.name !== undefined) patch.name = args.name;
     if (args.description !== undefined) patch.description = args.description;
     if (args.categoryId !== undefined) patch.category_id = args.categoryId;
-    if (args.status !== undefined) patch.status = args.status;
+    if (args.status !== undefined) {
+      // HIGH-1: only an admin may publish. A non-admin owner may move
+      // their own pack to "draft" or "pending" (submit for review); the
+      // "published" transition is the admin's, via adminReviewPack (and
+      // the status enum in shapes.ts still allows the value so the admin
+      // path keeps working — the gate is here, server-side, on the
+      // verified role, never on anything the client sends).
+      if (args.status === "published" && access !== "admin") {
+        throw new ApiError(403, "النشر يتم عن طريق الإدارة بعد المراجعة");
+      }
+      patch.status = args.status;
+    }
     // updated_at is handled by the PG trigger — never set it manually.
     if (args.coverStickerId !== undefined) {
       if (args.coverStickerId == null) {
@@ -692,11 +959,13 @@ export const actions: Record<ActionName, Handler> = {
         patch.cover_object_key = null;
       } else {
         const st = await fetchStickerById(ctx, args.coverStickerId);
-        if (st) {
-          patch.cover_url = st.image_url;
-          patch.cover_object_key = st.object_key;
-        }
-        // Sticker not found: silently do nothing (original behaviour).
+        // MEDIUM-1: the cover sticker must belong to THIS pack — a
+        // sticker from another pack (or a missing one) is a 400, not a
+        // silent no-op that leaves a stale cover in place.
+        if (!st) throw badRequest("ملصق الغلاف غير موجود");
+        if (st.pack_id !== pack.id) throw badRequest("ملصق الغلاف لا ينتمي إلى هذه الحزمة");
+        patch.cover_url = st.image_url;
+        patch.cover_object_key = st.object_key;
       }
     }
     const { error } = await client.from("sticker_packs").update(patch).eq("id", pack.id);
@@ -722,7 +991,9 @@ export const actions: Record<ActionName, Handler> = {
     const pack = await getPackOrThrow(ctx, args.packId);
     const access = await requirePackEdit(ctx, pack, "لا تملك صلاحية التعديل على هذه الحزمة");
     const client = writeClient(ctx, access);
-    const rc = await readClient(ctx);
+    // Owner reads own stickers via RLS; an admin editing someone else's
+    // pack reads via the service client (access was verified above).
+    const rc = await readClient(ctx, { admin: access === "admin" });
     const { data: countData, error: countError } = await rc
       .from("stickers")
       .select("id")
@@ -733,8 +1004,10 @@ export const actions: Record<ActionName, Handler> = {
     }
     const bytes = decodeBase64(args.dataBase64);
     if (bytes.byteLength > settings.maxStickerBytes) throw badRequest("حجم الملصق أكبر من الحد المسموح");
+    assertMimeMatchesBytes(bytes, args.mimeType, "image");
     const ext = extForMime(args.mimeType, "webp");
     const key = `${userId}/${pack.id}/${Date.now()}-${randomSuffix()}.${ext}`;
+    assertOwnObjectKey(userId, key);
     const url = await uploadFile(ctx.anon, ctx.env, "sticker-images", key, bytes, args.mimeType);
     const { data: maxData } = await ctx.service
       .from("stickers")
@@ -772,7 +1045,9 @@ export const actions: Record<ActionName, Handler> = {
         .update({ cover_url: url, cover_object_key: key })
         .eq("id", pack.id);
     }
-    return { stickerId: row.id, url };
+    // v22 (H-10): objectKey + sizeBytes so the client upload helper can
+    // return a complete CloudSticker without a direct Storage call.
+    return { stickerId: row.id, url, objectKey: key, sizeBytes: bytes.byteLength };
   }),
 
   updateSticker: handler("updateSticker", async (ctx, args) => {
@@ -832,16 +1107,22 @@ export const actions: Record<ActionName, Handler> = {
   }),
 
   getPackExport: handler("getPackExport", async (ctx, args) => {
-    const pack = await getPackOrThrow(ctx, args.packId);
+    const pack = await fetchPackById(ctx, args.packId);
+    if (!pack) throw badRequest(PACK_NOT_VISIBLE_MESSAGE);
     await assertPackVisible(ctx.service, ctx.auth, pack);
-    const rc = await readClient(ctx);
+    const userId = ctx.auth.user?.id ?? null;
+    const needsService = pack.status !== "published" && pack.owner_id !== userId;
+    const rc = await readClient(ctx, { admin: needsService });
     const owner = await fetchProfile(rc, pack.owner_id);
     const { data: stickerData, error } = await rc
       .from("stickers")
       .select("*")
       .eq("pack_id", pack.id)
       .order("sort_order", { ascending: true })
-      .order("id", { ascending: true });
+      .order("id", { ascending: true })
+      // L-19: the export is bounded at 60 stickers (the per-pack cap is
+      // 30; 60 leaves headroom for legacy packs created before the cap).
+      .limit(60);
     throwIfError(error, "تعذّر قراءة الملصقات");
     const stickerRows = asStickerRows(stickerData);
     const files = [];
@@ -891,7 +1172,18 @@ export const actions: Record<ActionName, Handler> = {
     const settings = await getSettings(ctx.service);
     const bytes = decodeBase64(args.dataBase64);
     if (bytes.byteLength > settings.maxStickerBytes) throw badRequest("حجم الملصق أكبر من الحد المسموح");
+    assertMimeMatchesBytes(bytes, args.mimeType, "image");
     // Find or create this user's gallery pack (published immediately).
+    // NOTE (v18 + S3 follow-up): the pack/sticker WRITES below go through
+    // the SERVICE client, not ctx.anon. The caller is already
+    // authenticated (requireUserId) and ban-checked, and the gallery pack
+    // is auto-created for that caller — so this is a trusted Worker path.
+    // It is what lets the draft/pending-only RLS policy (S3) distinguish
+    // this Worker-approved publish from a direct-REST self-publish: under
+    // S3 an anon insert/update of status "published" is rejected, so the
+    // gallery could not publish via ctx.anon at all. The initial lookup
+    // stays on ctx.anon (an owner read, allowed by RLS); the Storage
+    // upload also stays on ctx.anon (Storage RLS: first segment = uid).
     const { data: packData } = await ctx.anon
       .from("sticker_packs")
       .select("*")
@@ -900,7 +1192,7 @@ export const actions: Record<ActionName, Handler> = {
       .limit(1);
     let pack = asPackRows(packData)[0];
     if (!pack) {
-      const { data, error } = await ctx.anon
+      const { data, error } = await ctx.service
         .from("sticker_packs")
         .insert({
           owner_id: userId,
@@ -916,15 +1208,27 @@ export const actions: Record<ActionName, Handler> = {
       if (!row) throw new Error("failed to create gallery pack");
       pack = await getPackOrThrow(ctx, row.id);
     } else if (pack.status !== "published") {
-      const { error } = await ctx.anon
+      const { error } = await ctx.service
         .from("sticker_packs")
         .update({ status: "published" })
         .eq("id", pack.id);
       throwIfError(error, "تعذّر نشر حزمة المعرض");
       pack = { ...pack, status: "published" };
     }
+    // H-10 audit gap: addSticker enforces the per-pack cap, but the
+    // gallery path never did — the shared gallery pack could grow
+    // without bound. Same cap, same message.
+    const { data: galCountData, error: galCountError } = await ctx.service
+      .from("stickers")
+      .select("id")
+      .eq("pack_id", pack.id);
+    throwIfError(galCountError, "تعذّر قراءة الملصقات");
+    if ((Array.isArray(galCountData) ? galCountData.length : 0) >= settings.maxStickersPerPack) {
+      throw badRequest(`وصلت للحد الأقصى: ${settings.maxStickersPerPack} ملصقاً في الحزمة`);
+    }
     const ext = extForMime(args.mimeType, "webp");
     const key = `${userId}/${pack.id}/${Date.now()}-${randomSuffix()}.${ext}`;
+    assertOwnObjectKey(userId, key);
     const url = await uploadFile(ctx.anon, ctx.env, "sticker-images", key, bytes, args.mimeType);
     const { data: maxData } = await ctx.service
       .from("stickers")
@@ -935,7 +1239,7 @@ export const actions: Record<ActionName, Handler> = {
     const maxOrder = (Array.isArray(maxData) && maxData[0]
       ? (maxData[0] as { sort_order: number }).sort_order
       : -1) ?? -1;
-    const { data, error } = await ctx.anon
+    const { data, error } = await ctx.service
       .from("stickers")
       .insert({
         pack_id: pack.id,
@@ -957,7 +1261,7 @@ export const actions: Record<ActionName, Handler> = {
     const row = data as { id: number } | null;
     if (!row) throw new Error("failed to add gallery sticker");
     if (!pack.cover_url) {
-      await ctx.anon
+      await ctx.service
         .from("sticker_packs")
         .update({ cover_url: url, cover_object_key: key })
         .eq("id", pack.id);
@@ -975,8 +1279,10 @@ export const actions: Record<ActionName, Handler> = {
     const client = writeClient(ctx, access);
     const bytes = decodeBase64(args.dataBase64);
     if (bytes.byteLength > settings.maxAudioBytes) throw badRequest("حجم الملف الصوتي أكبر من الحد المسموح");
+    assertMimeMatchesBytes(bytes, args.mimeType, "audio");
     const ext = extForMime(args.mimeType, "mp3");
     const key = `${userId}/${args.stickerId}/${Date.now()}.${ext}`;
+    assertOwnObjectKey(userId, key);
     const url = await uploadFile(ctx.anon, ctx.env, "sticker-images", key, bytes, args.mimeType);
     const { error: delError } = await client
       .from("sticker_audio")
@@ -1011,6 +1317,9 @@ export const actions: Record<ActionName, Handler> = {
   toggleFavorite: handler("toggleFavorite", async (ctx, args) => {
     const userId = requireUserId(ctx.auth);
     validateExactlyOneTarget(args);
+    // M-11: the target must exist and be visible to the caller (published
+    // or owned) before a favorite row is inserted.
+    await assertLikeTargetVisible(ctx, args);
     const key = args.packId ? "pack_id" : "sticker_id";
     const value = (args.packId ?? args.stickerId) as number;
     const { data, error } = await ctx.anon
@@ -1034,7 +1343,7 @@ export const actions: Record<ActionName, Handler> = {
     if (insError) {
       // Unique-index race: another request already favorited it.
       if (isUniqueViolation(insError)) return { isFavorite: true };
-      throw new Error(insError.message || "تعذّر إضافة المفضلة");
+      throwIfError(insError, "تعذّر إضافة المفضلة");
     }
     return { isFavorite: true };
   }),
@@ -1042,6 +1351,9 @@ export const actions: Record<ActionName, Handler> = {
   toggleLike: handler("toggleLike", async (ctx, args) => {
     const userId = requireUserId(ctx.auth);
     validateExactlyOneTarget(args);
+    // M-11: same existence + visibility gate as toggleFavorite (a like on
+    // someone else's draft must not succeed or bump its hidden counter).
+    await assertLikeTargetVisible(ctx, args);
     const key = args.packId ? "pack_id" : "sticker_id";
     const value = (args.packId ?? args.stickerId) as number;
     const { data, error } = await ctx.anon
@@ -1069,7 +1381,7 @@ export const actions: Record<ActionName, Handler> = {
           const likeCount = await readLikeCount(ctx, args);
           return { liked: true, likeCount };
         }
-        throw new Error(insError.message || "تعذّر إضافة الإعجاب");
+        throwIfError(insError, "تعذّر إضافة الإعجاب");
       }
     }
     // Manual denormalized counter, same non-atomic behaviour as before.
@@ -1086,8 +1398,17 @@ export const actions: Record<ActionName, Handler> = {
     // Anonymous downloads allowed: user_id = auth.uid() or null.
     // A banned (but still signed-in) user may not record downloads either.
     if (ctx.auth.user) assertNotBanned(ctx.auth.user);
+    validateExactlyOneTarget(args);
+    // MEDIUM-2: the target must exist — one SELECT, 404 otherwise, so
+    // downloads cannot be recorded (and counters bumped) for phantom ids.
+    await assertTargetExists(ctx, args);
     const userId = ctx.auth.user?.id ?? null;
-    const { error } = await ctx.anon.from("downloads").insert({
+    // v19 (S9 fix): downloads are recorded ONLY through this action, with
+    // the SERVICE client. Direct INSERT on public.downloads is revoked for
+    // anon/authenticated (deploy/supabase-security-v19.sql), so a direct
+    // REST insert can no longer inflate stats. This action is rate-limited
+    // (30/min/IP, 429 + audit log in index.ts) and validates the target.
+    const { error } = await ctx.service.from("downloads").insert({
       user_id: userId,
       pack_id: args.packId,
       sticker_id: args.stickerId,
@@ -1105,6 +1426,10 @@ export const actions: Record<ActionName, Handler> = {
 
   reportContent: handler("reportContent", async (ctx, args) => {
     const userId = requireUserId(ctx.auth);
+    validateExactlyOneTarget(args);
+    // MEDIUM-2: the target must exist — one SELECT, 404 otherwise, so
+    // reports cannot be filed against phantom packs/stickers.
+    await assertTargetExists(ctx, args);
     const { error } = await ctx.anon.from("reports").insert({
       reporter_id: userId,
       pack_id: args.packId,
@@ -1115,10 +1440,18 @@ export const actions: Record<ActionName, Handler> = {
     return { ok: true as const };
   }),
 
-  removeBackground: handler("removeBackground", async (_ctx, args) => {
-    if (args.mimeType !== "image/jpeg" && args.mimeType !== "image/png") {
-      throw badRequest("لإزالة الخلفية بالذكاء الاصطناعي حوّل الصورة إلى JPG أو PNG أولاً من المتصفح");
-    }
+  removeBackground: handler("removeBackground", async (ctx, args) => {
+    // M-12: a caller exists (Maker.tsx AI-removal button), so the action
+    // stays — but it now requires a signed-in, email-verified user and is
+    // rate-limited as a write (WRITE_ACTIONS in index.ts). Previously it
+    // was anonymous and unthrottled, burning a ~6 MB base64 decode + sniff
+    // on every call for an error it always returns.
+    requireUserId(ctx.auth);
+    // MIME allowlist (v18): the schema already restricts mimeType to the
+    // image list; the bytes must also match (magic-byte sniff) before the
+    // request reaches the (unavailable) AI path.
+    const bytes = decodeBase64(args.dataBase64);
+    assertMimeMatchesBytes(bytes, args.mimeType, "image");
     // KNOWN LIMITATION: the original used the host platform's vision model
     // (ctx.inference.complete). No Cloudflare/Supabase equivalent exists in
     // the standalone deployment, so this action is kept with its contract
@@ -1128,6 +1461,56 @@ export const actions: Record<ActionName, Handler> = {
       400,
       "إزالة الخلفية بالذكاء الاصطناعي غير متاحة في النشر المستقل — استخدم الإزالة المحلية من المتصفح (إزالة لونية أو إبقاء الصورة الأصلية) من داخل الصانع",
     );
+  }),
+
+  // v22 (H-10): Worker-side pack-ZIP upload, replacing the direct
+  // Storage upload + direct sticker_packs UPDATE in uploadCloudPackZip.
+  // The ZIP magic bytes are checked server-side and the size is capped
+  // at 10 MB decoded; the row update goes through the owner's RLS-scoped
+  // client (or the service client for an admin editing someone else's
+  // pack), exactly like updatePack.
+  uploadPackZip: handler("uploadPackZip", async (ctx, args) => {
+    const userId = requireUserId(ctx.auth);
+    const pack = await getPackOrThrow(ctx, args.packId);
+    const access = await requirePackEdit(ctx, pack, "لا تملك صلاحية التعديل على هذه الحزمة");
+    const client = writeClient(ctx, access);
+    const bytes = decodeBase64(args.dataBase64);
+    if (bytes.byteLength > 10 * 1024 * 1024) throw badRequest("حجم ملف ZIP أكبر من الحد المسموح (10 MB)");
+    if (!isZipBytes(bytes)) throw badRequest("الملف ليس أرشيف ZIP صالحاً");
+    const key = `${userId}/${pack.id}/pack.zip`;
+    assertOwnObjectKey(userId, key);
+    // Stable key (one ZIP per pack): re-sync overwrites it.
+    const url = await uploadFile(ctx.anon, ctx.env, "sticker-packs", key, bytes, "application/zip", {
+      upsert: true,
+    });
+    const { error } = await client
+      .from("sticker_packs")
+      .update({ zip_url: url, zip_object_key: key })
+      .eq("id", pack.id);
+    throwIfError(error, "تعذّر حفظ ملف ZIP");
+    return { key, url };
+  }),
+
+  // v22 (H-10): Worker-side avatar upload, replacing the direct Storage
+  // upload + direct profiles UPDATE in uploadCloudAvatar. Same validation
+  // as the updateProfile avatar path (image allowlist + magic bytes +
+  // the 2 MB settings cap).
+  uploadAvatar: handler("uploadAvatar", async (ctx, args) => {
+    const userId = requireUserId(ctx.auth);
+    const settings = await getSettings(ctx.service);
+    const bytes = decodeBase64(args.dataBase64);
+    if (bytes.byteLength > settings.maxStickerBytes) throw badRequest("حجم الصورة أكبر من الحد المسموح");
+    assertMimeMatchesBytes(bytes, args.mimeType, "image");
+    const ext = extForMime(args.mimeType, "png");
+    const key = `${userId}/${Date.now()}.${ext}`;
+    assertOwnObjectKey(userId, key);
+    const avatarUrl = await uploadFile(ctx.anon, ctx.env, "user-avatars", key, bytes, args.mimeType);
+    const { error } = await ctx.anon
+      .from("profiles")
+      .update({ avatar_url: avatarUrl })
+      .eq("id", userId);
+    throwIfError(error, "تعذّر تحديث الصورة الرمزية");
+    return { avatarUrl };
   }),
 
   adminGetDashboard: handler("adminGetDashboard", async (ctx) => {
@@ -1232,6 +1615,11 @@ export const actions: Record<ActionName, Handler> = {
         .in("id", namedPackIds);
       for (const p of asPackRows(namedPacks)) packNameById.set(p.id, p.name);
     }
+    // v20: reporter display names (reporter_id -> profile display name).
+    const reporterNameById = new Map<string, string>();
+    for (const u of (Array.isArray(allUsers) ? allUsers : []) as ProfileRow[]) {
+      reporterNameById.set(u.id, u.display_name || u.username);
+    }
     const reportList = reportList0.map((r) => ({
       id: r.id,
       reason: r.reason,
@@ -1239,6 +1627,7 @@ export const actions: Record<ActionName, Handler> = {
       packId: r.pack_id,
       stickerId: r.sticker_id,
       packName: r.pack_id != null ? (packNameById.get(r.pack_id) ?? null) : null,
+      reporterName: r.reporter_id != null ? (reporterNameById.get(r.reporter_id) ?? null) : null,
       createdAt: r.created_at,
     }));
     const dlList = dlList0.map((d) => ({
@@ -1372,6 +1761,37 @@ export const actions: Record<ActionName, Handler> = {
       .select("id");
     throwIfError(error, "تعذّر تحديث رتبة المستخدم");
     if (!Array.isArray(data) || data.length === 0) throw new ApiError(404, "المستخدم غير موجود");
+    // FORWARD DEFENSE (v18): also mirror the role into the Auth user's
+    // app_metadata.is_admin via the Auth Admin API, so a future version
+    // can trust app_metadata instead of profiles.role. Best-effort: if
+    // the Auth Admin call fails, log loudly but do NOT fail the role
+    // update — the flag is NOT enforced anywhere in v18. The existing
+    // app_metadata is read first and merged, so no other keys are wiped.
+    try {
+      const { data: current } = await ctx.service.auth.admin.getUserById(args.userId);
+      const existingMeta = (current?.user?.app_metadata ?? {}) as Record<string, unknown>;
+      const { error: metaError } = await ctx.service.auth.admin.updateUserById(args.userId, {
+        app_metadata: { ...existingMeta, is_admin: args.role === "admin" },
+      });
+      if (metaError) {
+        console.error(
+          "[stickerhub] adminSetUserRole: app_metadata.is_admin mirror FAILED for",
+          args.userId,
+          metaError.message,
+        );
+      }
+    } catch (e) {
+      console.error(
+        "[stickerhub] adminSetUserRole: app_metadata.is_admin mirror FAILED for",
+        args.userId,
+        e instanceof Error ? e.message : String(e),
+      );
+    }
+    await logSecurityEvent(
+      { service: ctx.service, userId: admin.id, ip: ctx.auth.ip ?? null },
+      "role_changed",
+      { targetUserId: args.userId, role: args.role },
+    );
     return { ok: true as const };
   }),
 
@@ -1385,19 +1805,29 @@ export const actions: Record<ActionName, Handler> = {
     const { error } = await ctx.service.auth.admin.updateUserById(args.userId, {
       ban_duration: "876000h",
     });
-    if (error) throw new Error(error.message || "تعذّر حظر المستخدم");
+    if (error) throwIfError(error, "تعذّر حظر المستخدم");
     await mirrorBanState(ctx.service, args.userId, true, args.reason || null);
+    await logSecurityEvent(
+      { service: ctx.service, userId: admin.id, ip: ctx.auth.ip ?? null },
+      "user_banned",
+      { targetUserId: args.userId, reason: args.reason || null },
+    );
     return { ok: true as const };
   }),
 
   adminUnbanUser: handler("adminUnbanUser", async (ctx, args) => {
-    await requireAdmin(ctx.anon, ctx.service, ctx.auth);
+    const admin = await requireAdmin(ctx.anon, ctx.service, ctx.auth);
     await assertServiceAvailable(ctx.service);
     const { error } = await ctx.service.auth.admin.updateUserById(args.userId, {
       ban_duration: "none",
     });
-    if (error) throw new Error(error.message || "تعذّر فك الحظر");
+    if (error) throwIfError(error, "تعذّر فك الحظر");
     await mirrorBanState(ctx.service, args.userId, false, null);
+    await logSecurityEvent(
+      { service: ctx.service, userId: admin.id, ip: ctx.auth.ip ?? null },
+      "user_unbanned",
+      { targetUserId: args.userId },
+    );
     return { ok: true as const };
   }),
 
@@ -1427,7 +1857,7 @@ export const actions: Record<ActionName, Handler> = {
       // Already gone from Auth (e.g. a retried delete): fall through to the
       // explicit profile delete below instead of failing.
       const msg = delError.message ?? "";
-      if (!/not found/i.test(msg)) throw new Error(delError.message || "تعذّر حذف المستخدم");
+      if (!/not found/i.test(msg)) throwIfError(delError, "تعذّر حذف المستخدم");
     }
     const remaining = await fetchProfile(ctx.service, args.userId);
     if (remaining) {
@@ -1437,7 +1867,185 @@ export const actions: Record<ActionName, Handler> = {
         throw new Error("تعذّر حذف ملف المستخدم");
       }
     }
+    await logSecurityEvent(
+      { service: ctx.service, userId: admin.id, ip: ctx.auth.ip ?? null },
+      "user_deleted",
+      { targetUserId: args.userId },
+    );
     return { ok: true as const };
+  }),
+
+  adminResetUserPassword: handler("adminResetUserPassword", async (ctx, args) => {
+    const admin = await requireAdmin(ctx.anon, ctx.service, ctx.auth);
+    await assertServiceAvailable(ctx.service);
+    // The target email comes from the Auth Admin API (profiles has no
+    // email column).
+    const { data: target, error: targetError } = await ctx.service.auth.admin.getUserById(args.userId);
+    if (targetError || !target?.user?.email) throw new ApiError(404, "المستخدم غير موجود");
+    // Send the recovery email through the service client: POST
+    // /auth/v1/recover, delivered by the Send Email hook with the branded
+    // template. The redirect carries ?recovery=1 so the client lands
+    // directly on the new-password form (v20 recovery fix).
+    // NEVER generate or return a recovery link here: a link in admin hands
+    // would let the admin take over the account. Only the user's own inbox
+    // receives it, and no password is ever displayed, returned, logged or
+    // stored by this action.
+    const { error } = await ctx.service.auth.resetPasswordForEmail(target.user.email, {
+      redirectTo: "https://hub.stikora.workers.dev/?recovery=1",
+    });
+    throwIfError(error, "تعذّر إرسال رابط الاستعادة");
+    await logSecurityEvent(
+      { service: ctx.service, userId: admin.id, ip: ctx.auth.ip ?? null },
+      "password_reset_sent",
+      { targetUserId: args.userId },
+    );
+    return { ok: true as const };
+  }),
+
+  adminListStorage: handler("adminListStorage", async (ctx, args) => {
+    await requireAdmin(ctx.anon, ctx.service, ctx.auth);
+    await assertServiceAvailable(ctx.service);
+    const prefix = args.prefix.replace(/^\/+|\/+$/g, "");
+    if (prefix.includes("..")) throw new ApiError(400, "مسار غير صالح");
+    const { data, error } = await ctx.service.storage.from(args.bucket).list(prefix, {
+      limit: args.limit,
+      offset: args.offset,
+      sortBy: { column: "name", order: "asc" },
+    });
+    throwIfError(error, "تعذّر قراءة التخزين");
+    const items = (Array.isArray(data) ? data : []) as Array<{
+      name: string;
+      id: string | null;
+      metadata: { size?: number; mimetype?: string; last_modified?: string } | null;
+    }>;
+    // Which listed files are still referenced by a sticker / pack ZIP /
+    // avatar, so the UI can warn before a delete is attempted.
+    const fileKeys = items.filter((i) => i.id != null).map((i) => (prefix ? `${prefix}/` : "") + i.name);
+    const referenced = new Map<string, "sticker" | "pack" | "avatar">();
+    if (fileKeys.length > 0) {
+      if (args.bucket === "sticker-images") {
+        const { data: st } = await ctx.service.from("stickers").select("object_key").in("object_key", fileKeys);
+        for (const r of (Array.isArray(st) ? st : []) as Array<{ object_key: string }>) {
+          referenced.set(r.object_key, "sticker");
+        }
+        // Audio objects live in sticker_audio, not stickers — same protection.
+        const { data: au } = await ctx.service.from("sticker_audio").select("object_key").in("object_key", fileKeys);
+        for (const r of (Array.isArray(au) ? au : []) as Array<{ object_key: string }>) {
+          referenced.set(r.object_key, "sticker");
+        }
+      }
+      if (args.bucket === "sticker-packs") {
+        const { data: pk } = await ctx.service
+          .from("sticker_packs")
+          .select("zip_object_key")
+          .in("zip_object_key", fileKeys);
+        for (const r of (Array.isArray(pk) ? pk : []) as Array<{ zip_object_key: string | null }>) {
+          if (r.zip_object_key) referenced.set(r.zip_object_key, "pack");
+        }
+      }
+      if (args.bucket === "user-avatars") {
+        const { data: av } = await ctx.service.from("profiles").select("avatar_url").not("avatar_url", "is", null);
+        for (const r of (Array.isArray(av) ? av : []) as Array<{ avatar_url: string | null }>) {
+          if (!r.avatar_url) continue;
+          for (const k of fileKeys) {
+            if (r.avatar_url.endsWith(`/${args.bucket}/${k}`)) referenced.set(k, "avatar");
+          }
+        }
+      }
+    }
+    return {
+      bucket: args.bucket,
+      prefix,
+      entries: items.map((i) => {
+        const key = (prefix ? `${prefix}/` : "") + i.name;
+        return {
+          name: i.name,
+          key,
+          size: i.metadata?.size ?? 0,
+          mimeType: i.metadata?.mimetype ?? null,
+          updatedAt: i.metadata?.last_modified ?? null,
+          isFolder: i.id == null,
+          referencedBy: i.id == null ? null : (referenced.get(key) ?? null),
+        };
+      }),
+    };
+  }),
+
+  adminDeleteStorageFile: handler("adminDeleteStorageFile", async (ctx, args) => {
+    const admin = await requireAdmin(ctx.anon, ctx.service, ctx.auth);
+    await assertServiceAvailable(ctx.service);
+    const key = args.key.replace(/^\/+/, "");
+    if (!key || key.includes("..") || key.endsWith("/")) throw new ApiError(400, "مسار ملف غير صالح");
+    // Refuse deleting a file a sticker / pack ZIP / avatar still points at:
+    // removing it would leave a broken image in the app. The admin deletes
+    // the pack/sticker (or the user changes avatar) first; orphans — the
+    // files this manager exists to clean up — delete normally.
+    const { data: st } = await ctx.service.from("stickers").select("id").eq("object_key", key).limit(1);
+    const { data: au } = await ctx.service.from("sticker_audio").select("id").eq("object_key", key).limit(1);
+    const { data: pk } = await ctx.service
+      .from("sticker_packs")
+      .select("id")
+      .eq("zip_object_key", key)
+      .limit(1);
+    if (
+      (Array.isArray(st) && st.length > 0) ||
+      (Array.isArray(au) && au.length > 0) ||
+      (Array.isArray(pk) && pk.length > 0)
+    ) {
+      throw new ApiError(400, "هذا الملف مستخدم في ملصق أو حزمة — احذف الحزمة أو الملصق أولاً");
+    }
+    if (args.bucket === "user-avatars") {
+      const { data: av } = await ctx.service.from("profiles").select("avatar_url").not("avatar_url", "is", null);
+      const hit = (Array.isArray(av) ? av : []).some((r) =>
+        ((r as { avatar_url: string | null }).avatar_url ?? "").endsWith(`/${args.bucket}/${key}`),
+      );
+      if (hit) throw new ApiError(400, "هذا الملف صورة رمزية لمستخدم — غيّر الصورة أولاً");
+    }
+    const { error } = await ctx.service.storage.from(args.bucket).remove([key]);
+    throwIfError(error, "تعذّر حذف الملف");
+    await logSecurityEvent(
+      { service: ctx.service, userId: admin.id, ip: ctx.auth.ip ?? null },
+      "storage_file_deleted",
+      { bucket: args.bucket, key },
+    );
+    return { ok: true as const };
+  }),
+
+  adminListSecurityEvents: handler("adminListSecurityEvents", async (ctx, args) => {
+    await requireAdmin(ctx.anon, ctx.service, ctx.auth);
+    await assertServiceAvailable(ctx.service);
+    // Best-effort: the table exists only after the v18 SQL migration; if
+    // it is missing, return an empty feed instead of failing the dashboard.
+    try {
+      const { data, error } = await ctx.service
+        .from("security_events")
+        .select("id, event_type, user_id, ip, details, created_at")
+        .order("created_at", { ascending: false })
+        .limit(args.limit);
+      if (error) return { events: [] as Array<never> };
+      return {
+        events: (Array.isArray(data) ? data : []).map((r) => {
+          const row = r as {
+            id: number;
+            event_type: string;
+            user_id: string | null;
+            ip: string | null;
+            details: Record<string, unknown> | null;
+            created_at: string;
+          };
+          return {
+            id: row.id,
+            eventType: row.event_type,
+            userId: row.user_id,
+            ip: row.ip,
+            details: row.details ?? {},
+            createdAt: row.created_at,
+          };
+        }),
+      };
+    } catch {
+      return { events: [] as Array<never> };
+    }
   }),
 
   adminUpdateSettings: handler("adminUpdateSettings", async (ctx, args) => {
@@ -1522,32 +2130,60 @@ async function sumBucketsBytes(service: SupabaseClient, buckets: string[]): Prom
 }
 
 /** Read-then-update like counter: max(0, like_count + delta), then re-read.
- *  Non-atomic (same as the original); returns the fresh count. */
+ *  Non-atomic (same as the original). H-13: every service-client call is
+ *  checked — a failed update throws instead of returning a fabricated
+ *  count, a failed re-read throws, and a dead service client surfaces as
+ *  503 via assertServiceAvailable. The returned value is ALWAYS the
+ *  re-read persisted value, never the locally computed `next`. */
 async function bumpLikeCount(
   service: SupabaseClient,
   table: "sticker_packs" | "stickers",
   id: number,
   delta: number,
 ): Promise<number> {
-  const { data } = await service.from(table).select("like_count").eq("id", id).maybeSingle();
+  await assertServiceAvailable(service);
+  const { data, error } = await service.from(table).select("like_count").eq("id", id).maybeSingle();
+  throwIfError(error, "تعذّر قراءة العدّاد");
   const row = data as { like_count: number } | null;
   if (!row) return 0;
   const next = Math.max(0, row.like_count + delta);
-  await service.from(table).update({ like_count: next }).eq("id", id);
-  const { data: fresh } = await service.from(table).select("like_count").eq("id", id).maybeSingle();
-  return ((fresh as { like_count: number } | null)?.like_count ?? next) as number;
+  const { error: updError } = await service.from(table).update({ like_count: next }).eq("id", id);
+  throwIfError(updError, "تعذّر تحديث العدّاد");
+  const { data: fresh, error: readError } = await service
+    .from(table)
+    .select("like_count")
+    .eq("id", id)
+    .maybeSingle();
+  throwIfError(readError, "تعذّر قراءة العدّاد");
+  const freshRow = fresh as { like_count: number } | null;
+  if (!freshRow) throw new ApiError(503, SERVICE_UNAVAILABLE_MESSAGE);
+  return freshRow.like_count;
 }
 
 async function readLikeCount(
   ctx: ActionCtx,
   args: { packId?: number | null; stickerId?: number | null },
 ): Promise<number> {
+  // H-13: the toggleLike unique-violation path reports this count, so it
+  // must be a checked read (and a dead service client is a 503, not a
+  // silent 0 that then gets displayed as the real count).
+  await assertServiceAvailable(ctx.service);
   if (args.packId) {
-    const { data } = await ctx.service.from("sticker_packs").select("like_count").eq("id", args.packId).maybeSingle();
+    const { data, error } = await ctx.service
+      .from("sticker_packs")
+      .select("like_count")
+      .eq("id", args.packId)
+      .maybeSingle();
+    throwIfError(error, "تعذّر قراءة العدّاد");
     return ((data as { like_count: number } | null)?.like_count ?? 0) as number;
   }
   if (args.stickerId) {
-    const { data } = await ctx.service.from("stickers").select("like_count").eq("id", args.stickerId).maybeSingle();
+    const { data, error } = await ctx.service
+      .from("stickers")
+      .select("like_count")
+      .eq("id", args.stickerId)
+      .maybeSingle();
+    throwIfError(error, "تعذّر قراءة العدّاد");
     return ((data as { like_count: number } | null)?.like_count ?? 0) as number;
   }
   return 0;
@@ -1558,8 +2194,17 @@ async function bumpDownloadCount(
   table: "sticker_packs" | "stickers",
   id: number,
 ): Promise<void> {
-  const { data } = await service.from(table).select("download_count").eq("id", id).maybeSingle();
+  // H-13: a failed bump must fail the download recording loudly (503 when
+  // the service client is dead) instead of returning ok:true with a
+  // counter that was never persisted.
+  await assertServiceAvailable(service);
+  const { data, error } = await service.from(table).select("download_count").eq("id", id).maybeSingle();
+  throwIfError(error, "تعذّر قراءة العدّاد");
   const row = data as { download_count: number } | null;
   if (!row) return;
-  await service.from(table).update({ download_count: row.download_count + 1 }).eq("id", id);
+  const { error: updError } = await service
+    .from(table)
+    .update({ download_count: row.download_count + 1 })
+    .eq("id", id);
+  throwIfError(updError, "تعذّر تحديث العدّاد");
 }

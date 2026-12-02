@@ -5,11 +5,11 @@ import { useQuery } from "@tanstack/react-query";
 import { Cloud, Download, Heart, Search, Sparkles, TrendingUp, Users, Volume2, Wand2 } from "lucide-react";
 import { api } from "./api";
 import { FIELDS } from "./fields";
-import { useApp, type Sticker } from "./lib";
+import { safeExternalUrl, useApp, type Sticker } from "./lib";
 import {
-  fetchCloudStickers, fetchPublicCloudPacks, recordCloudDownload, toggleCloudFavorite, useCloud,
+  fetchCloudStickers, fetchPublicCloudPacks, toggleCloudFavorite, useCloud,
 } from "./supabase";
-import { CategoryIcon, EmptyState, PackCard, SkeletonGrid, StickerLightbox, StickerTile } from "./components";
+import { CategoryIcon, EmptyState, PackCard, SafeImg, SkeletonGrid, StickerLightbox, StickerTile } from "./components";
 
 
 function SectionTitle({ title, action }: { title: React.ReactNode; action?: React.ReactNode }) {
@@ -27,7 +27,7 @@ function SectionTitle({ title, action }: { title: React.ReactNode; action?: Reac
  * config is still loading; a clear notice shows when it is not configured. */
 
 function CloudStickerThumb({ packId, alt }: { packId: number; alt: string }) {
-  const q = useQuery({ queryKey: ["cloud-stickers", packId], queryFn: () => fetchCloudStickers(packId) });
+  const q = useQuery({ queryKey: ["cloud-stickers", packId], queryFn: () => fetchCloudStickers(packId), staleTime: 60_000 });
   const first = q.data?.find((s) => s.imageUrl);
   if (!first?.imageUrl) {
     return (
@@ -36,7 +36,7 @@ function CloudStickerThumb({ packId, alt }: { packId: number; alt: string }) {
       </div>
     );
   }
-  return <img src={first.imageUrl} alt={alt} className="h-full w-full object-contain p-2" loading="lazy" />;
+  return <SafeImg src={first.imageUrl} alt={alt} width={512} height={512} className="h-full w-full object-contain p-2" loading="lazy" />;
 }
 
 function CloudPacksSection() {
@@ -47,6 +47,9 @@ function CloudPacksSection() {
     queryKey: ["cloud-public-packs"],
     queryFn: fetchPublicCloudPacks,
     enabled: !!config,
+    // L-3: one fetch per load — a remount within 60 s reuses the cache
+    // instead of firing the sticker_packs REST query again.
+    staleTime: 60_000,
   });
 
   if (config === undefined) return null;
@@ -82,11 +85,15 @@ function CloudPacksSection() {
         <EmptyState text={t.cloudEmpty} />
       ) : (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-          {packs.map((p) => (
+          {packs.map((p) => {
+            // ZIP links come from the DB: only render one when it passes the
+            // https + trusted-host allow-list (v18/F8a).
+            const safeZip = safeExternalUrl(p.zipUrl);
+            return (
             <div key={p.id} className="glass card-hover overflow-hidden rounded-3xl">
               <div className="checker aspect-square">
                 {p.coverUrl ? (
-                  <img src={p.coverUrl} alt={p.name} className="h-full w-full object-contain p-2" loading="lazy" />
+                  <SafeImg src={p.coverUrl} alt={p.name} width={512} height={512} className="h-full w-full object-contain p-2" loading="lazy" />
                 ) : (
                   <CloudStickerThumb packId={p.id} alt={p.name} />
                 )}
@@ -118,12 +125,12 @@ function CloudPacksSection() {
                   >
                     <Heart size={14} />
                   </button>
-                  {p.zipUrl && (
+                  {safeZip && (
                     <a
-                      href={p.zipUrl}
+                      href={safeZip}
                       download
                       className="btn-primary flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs"
-                      onClick={() => { void recordCloudDownload({ userId: user?.id ?? null, packId: p.id }); }}
+                      onClick={() => { void api.recordDownload({ packId: p.id, stickerId: null, kind: "pack_zip" }).catch(() => undefined); }}
                     >
                       <Download size={13} /> ZIP
                     </a>
@@ -134,7 +141,8 @@ function CloudPacksSection() {
                 </div>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </>
@@ -148,12 +156,12 @@ export function HomePage() {
   const home = useQuery({ queryKey: ["home"], queryFn: () => api.getHome({}) });
   const data = home.data;
 
-  const floatStickers = (data?.recentStickers ?? []).filter((s) => s.url).slice(0, 3);
+  const floatStickers = (data?.recentStickers ?? []).filter((s) => s.url).slice(0, 4);
 
   return (
     <div className="fade-up">
       {/* Hero */}
-      <section className="relative overflow-hidden rounded-[2rem] px-5 py-8 md:px-10 md:py-12" style={{ background: "linear-gradient(135deg, rgba(53,87,125,0.32), rgba(21,28,47,0.6) 55%, rgba(37,211,102,0.16))" }}>
+      <section className="relative overflow-hidden rounded-[2rem] px-5 py-8 md:grid md:grid-cols-[1.15fr_1fr] md:items-center md:gap-8 md:px-10 md:py-12" style={{ background: "linear-gradient(135deg, rgba(53,87,125,0.32), rgba(21,28,47,0.6) 55%, rgba(37,211,102,0.16))" }}>
         <div className="relative z-10 max-w-xl">
           <span className="glass-soft inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold text-[#25D366]">
             <Sparkles size={13} /> StickerHub
@@ -207,26 +215,49 @@ export function HomePage() {
             </div>
           )}
         </div>
-        {floatStickers.length > 0 && (
-          <div className="pointer-events-none absolute end-4 top-6 hidden gap-3 md:flex" aria-hidden>
-            {floatStickers.map((s, i) => (
-              <img
-                key={s.id}
-                src={s.url ?? ""}
-                alt=""
-                className="floaty h-28 w-28 rounded-3xl border border-white/20 bg-[#051F20]/60 object-contain p-2 shadow-2xl"
-                style={{ ["--rot" as string]: `${(i - 1) * 7}deg`, animationDelay: `${i * 0.7}s` }}
-              />
-            ))}
-          </div>
-        )}
+        {/* Live preview column (H-16): real stickers from the home data,
+            or the site icon + a first-sticker CTA while there are none. */}
+        <div className="relative z-10 mt-8 md:mt-0">
+          {home.isPending ? (
+            <div className="grid grid-cols-3 gap-3 md:grid-cols-2">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="skeleton aspect-square w-full" />
+              ))}
+            </div>
+          ) : floatStickers.length > 0 ? (
+            <div className="grid grid-cols-4 gap-3 md:grid-cols-2">
+              {floatStickers.map((s, i) => (
+                <div key={s.id} className="glass-soft floaty overflow-hidden rounded-3xl" style={{ animationDelay: `${i * 0.7}s` }}>
+                  <SafeImg
+                    src={s.url ?? ""}
+                    alt={s.name || "sticker"}
+                    width={512}
+                    height={512}
+                    className="aspect-square w-full object-contain p-2"
+                  />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="flex flex-col items-center gap-4 text-center">
+              <img src="/og-image.jpg" alt="StickerHub" width={1200} height={630} className="w-full max-w-sm rounded-3xl border border-white/20" />
+              <p className="text-sm font-bold text-[#CBD5E1]">{t.heroPreviewEmpty}</p>
+              <button type="button" className="btn-accent flex items-center gap-2 rounded-full px-5 py-2.5 text-sm" onClick={() => go({ name: "maker" })}>
+                <Wand2 size={16} /> {t.heroCtaMaker}
+              </button>
+            </div>
+          )}
+        </div>
       </section>
+
+      {/* Short SEO copy block (M-1). */}
+      <p className="mt-5 text-center text-sm leading-relaxed text-[var(--dim)]">{t.seoIntro}</p>
 
       {/* Categories */}
       <SectionTitle title={t.categoriesTitle} action={
         <button type="button" className="text-sm font-bold text-[#25D366]" onClick={() => go({ name: "categories" })}>{t.seeAll}</button>
       } />
-      <div className="flex gap-2.5 overflow-x-auto pb-2 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className="cat-fade flex gap-2.5 overflow-x-auto pb-2 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {categories.map((c) => (
           <button
             key={c.id}
@@ -453,12 +484,17 @@ export function CategoriesPage() {
   for (const p of packsQ.data?.packs ?? []) {
     if (p.categoryId) counts.set(p.categoryId, (counts.get(p.categoryId) ?? 0) + 1);
   }
+  // M-22: empty categories get a short line on the tile, plus one CTA below
+  // the grid inviting the first publisher.
+  const emptyCount = categories.filter((c) => (counts.get(c.id) ?? 0) === 0).length;
   return (
     <div className="fade-up">
       <h1 className="text-2xl font-black md:text-3xl">{t.categoriesPageTitle}</h1>
       <p className="mt-1 text-sm text-[var(--dim)]">{t.categoriesPageSub}</p>
       <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        {categories.map((c, i) => (
+        {categories.map((c, i) => {
+          const n = counts.get(c.id) ?? 0;
+          return (
           <button
             key={c.id}
             type="button"
@@ -473,11 +509,23 @@ export function CategoriesPage() {
             </span>
             <span className="mt-3 block text-base font-extrabold">{lang === "ar" ? c.nameAr : c.nameEn}</span>
             <span className="mt-0.5 block text-xs font-bold text-[var(--dim)]">
-              {counts.get(c.id) ?? 0} {t.packsCount}
+              {n} {t.packsCount}
             </span>
+            {packsQ.data && n === 0 && (
+              <span className="mt-1 block text-[11px] font-bold text-[#8EB69B]">{t.categoryEmpty}</span>
+            )}
           </button>
-        ))}
+          );
+        })}
       </div>
+      {packsQ.data && emptyCount > 0 && (
+        <div className="glass-soft mt-5 flex flex-col items-center gap-3 rounded-3xl px-6 py-5 text-center sm:flex-row sm:justify-between sm:text-start">
+          <p className="text-sm font-bold text-[var(--dim)]">{t.categoryEmptyCta}</p>
+          <button type="button" className="btn-primary shrink-0 rounded-full px-5 py-2.5 text-sm" onClick={() => go({ name: "maker" })}>
+            {t.heroCtaMaker}
+          </button>
+        </div>
+      )}
     </div>
   );
 }
