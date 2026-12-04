@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- App label. DEVIATION (mandatory): NOT "StickerHub – WhatsApp
+         Stickers" — WhatsApp's brand guidelines forbid "WhatsApp" in the
+         app / Play-listing name. WhatsApp is mentioned only in the store
+         description (keyword WAStickerApps) and in in-app copy. -->
+    <string name="app_name">StickerHub Stickers</string>
+    <string name="app_tagline">StickerHub Stickers</string>
+    <string name="app_subtitle">Any pack from the website, straight into WhatsApp.</string>
+
+    <string name="hint_pack_id">Pack ID (e.g. 24)</string>
+    <string name="hint_enter_pack_id">Enter a StickerHub pack ID, or open a pack link from the website.</string>
+    <string name="load_pack">Load</string>
+    <string name="back_to_pack_entry">Back to pack entry</string>
+
+    <string name="status_loading">Loading pack…</string>
+    <string name="status_waiting_whatsapp">Waiting for WhatsApp… confirm the pack in WhatsApp to finish adding it.</string>
+    <string name="status_not_added">Pack not added — it was dismissed in WhatsApp.</string>
+    <string name="status_not_added_verified">WhatsApp did not add the pack. Please try again, or update WhatsApp.</string>
+    <string name="status_added_verified">Pack added to WhatsApp — verified.</string>
+
+    <string name="pack_meta">by %1$s · %2$d stickers · %3$s</string>
+    <string name="unknown_publisher">Unknown publisher</string>
+    <string name="animated">animated</string>
+    <string name="sticker_static">static</string>
+
+    <string name="validation_ok">This pack passes all WhatsApp checks.</string>
+    <string name="validation_errors_title">This pack cannot be added to WhatsApp:</string>
+    <string name="validation_warnings_title">Warnings:</string>
+
+    <string name="add_to_whatsapp">Add to WhatsApp</string>
+    <string name="already_added">Already added to WhatsApp</string>
+    <string name="install_whatsapp">Install WhatsApp</string>
+
+    <string name="error_invalid_pack_id">Enter a valid numeric pack ID.</string>
+    <string name="error_pack_not_found">Pack not found, or it is not published. (The site returns the same message for both cases.)</string>
+    <string name="error_network">Could not reach StickerHub. Check your connection and try again.</string>
+    <string name="error_rate_limited">Too many requests — please try again in %1$d seconds.</string>
+    <string name="error_whatsapp_not_installed">WhatsApp is not installed on this device. Install WhatsApp to add sticker packs.</string>
+    <string name="error_whatsapp_too_old">This version of WhatsApp is too old to add sticker packs. Please update WhatsApp from the Play Store.</string>
+    <string name="error_validation_rejected">WhatsApp rejected this pack. It does not meet WhatsApp’s sticker requirements.</string>
+    <string name="error_validation_rejected_debug">WhatsApp rejected this pack: %1$s</string>
+
+    <string name="sticker_image_description">Sticker preview</string>
+
+    <!-- Sound-sticker maker (v1.3.0). Honest wording, same as the site:
+         the export prepares a video for WhatsApp's own sticker editor;
+         the app never adds sound stickers directly. -->
+    <string name="sound_open_maker">Sound sticker</string>
+    <string name="sound_maker_title">Sound sticker maker</string>
+    <string name="sound_maker_subtitle">Make a sticker with sound from a video.</string>
+    <string name="sound_how_it_works">WhatsApp makes the sound sticker: open the exported video in WhatsApp’s sticker editor and tap the sound button — it becomes a sound sticker that plays when tapped. Packs and ZIP files cannot carry sound. This tool only prepares the video.</string>
+    <string name="sound_pick_video">Choose a video</string>
+    <string name="sound_video_hint">MP4 / WebM / MOV — up to 50 MB, best 10 seconds or less</string>
+    <string name="sound_video_too_big">This video is %1$s MB — over the 50 MB limit. Pick a smaller video.</string>
+    <string name="sound_video_info">Duration: %1$s s · %2$s</string>
+    <string name="sound_with_audio">with sound</string>
+    <string name="sound_without_audio">no sound</string>
+    <string name="sound_preview_clip">Preview clip</string>
+    <string name="sound_clip_title">Choose the clip</string>
+    <string name="sound_clip_start">Start</string>
+    <string name="sound_clip_duration">Clip length</string>
+    <string name="sound_audio_title">Sound</string>
+    <string name="sound_keep_original">Keep the video’s original sound</string>
+    <string name="sound_attach_audio">Attach an audio file</string>
+    <string name="sound_audio_hint">MP3 / OGG / WebM / WAV / M4A — up to 16 MB</string>
+    <string name="sound_audio_too_big">This audio file is %1$s MB — over the 16 MB limit. Pick a smaller file.</string>
+    <string name="sound_record_voice">Record your voice</string>
+    <string name="sound_no_audio">No sound</string>
+    <string name="sound_record_start">Start recording</string>
+    <string name="sound_record_stop">Stop recording</string>
+    <string name="sound_recording">Recording… %1$s</string>
+    <string name="sound_audio_attached">Attached: %1$s</string>
+    <string name="sound_recorded">Voice recorded</string>
+    <string name="sound_no_audio_track">This video has no sound — attach an audio file or record your voice, or pick a video with sound.</string>
+    <string name="sound_export">Export video</string>
+    <string name="sound_exporting">Exporting…</string>
+    <string name="sound_exported">Exported: %1$s</string>
+    <string name="sound_exported_webm">Exported as WebM (this device has no MP4 encoder): %1$s</string>
+    <string name="sound_note_webm_audio_dropped">Warning: the original sound was dropped — this WebM export is silent. Attach an audio file to keep sound.</string>
+    <string name="sound_note_audio_unreadable">Warning: the attached audio could not be read — the exported video is silent. Try a different audio file.</string>
+    <string name="sound_export_failed">Export failed: %1$s</string>
+    <string name="sound_share">Share video</string>
+    <string name="sound_saved_downloads">Saved to Downloads.</string>
+    <string name="sound_pick_video_first">Choose a video first.</string>
+    <string name="sound_pick_audio_first">Attach an audio file or record your voice first.</string>
+    <string name="sound_permission_needed">Microphone permission is needed to record your voice.</string>
+    <string name="sound_back">Back</string>
+
+    <!-- Frame crop (v1.4.0) — same tool as the website (v23). -->
+    <string name="crop_title">Crop the frame</string>
+    <string name="crop_enable">Crop the frame</string>
+    <string name="crop_disable">Turn off crop</string>
+    <string name="crop_hint">Drag the frame to move it, drag a corner or edge to resize. The exported sticker uses this area.</string>
+    <string name="crop_aspect_free">Free</string>
+    <string name="crop_x">X %</string>
+    <string name="crop_y">Y %</string>
+    <string name="crop_w">Width %</string>
+    <string name="crop_h">Height %</string>
+    <string name="crop_safe_hint">Dashed yellow corners mark where logos sit — keep the frame inside them to cut logos out.</string>
+    <string name="crop_preview_label">512×512 preview</string>
+    <string name="crop_reset">Reset crop</string>
+    <!-- Direct animated-sticker export (v1.4.0). -->
+    <string name="sound_export_sticker">Export sticker (WebP)</string>
+    <string name="sound_exporting_sticker">Making the sticker…</string>
+    <string name="sound_exported_sticker">Sticker exported: %1$s (%2$s KB)</string>
+    <string name="sound_sticker_no_sound">This sticker has no sound — WebP stickers cannot carry audio. For a sound sticker, use the video export in WhatsApp’s own sticker editor.</string>
+    <string name="sound_sticker_too_big">Still %1$s KB — over WhatsApp’s 500 KB limit. Try a shorter clip or a smaller area.</string>
+    <string name="sound_share_sticker">Share sticker</string>
+
+    <!-- Photo to Sticker (v1.7.0). WhatsApp needs at least 3 stickers
+         per pack — the UI says so plainly; a lone photo can never be
+         added on its own. -->
+    <string name="photo_open_maker">Photo to Sticker</string>
+    <string name="photo_open_maker_sub">Turn any photo into a WhatsApp sticker — crop it, remove the background, add it in one tap.</string>
+    <string name="photo_maker_title">Photo to sticker</string>
+    <string name="photo_maker_subtitle">Pick a photo, crop it, and add it to WhatsApp.</string>
+    <string name="photo_pick_title">1 — Choose a photo</string>
+    <string name="photo_pick_gallery">Choose from gallery</string>
+    <string name="photo_take_photo">Take a photo</string>
+    <string name="photo_pick_hint">JPG / PNG / WebP — any photo on your phone</string>
+    <string name="photo_pick_first">Choose a photo first.</string>
+    <string name="photo_camera_permission">Camera permission is needed to take a photo.</string>
+    <string name="photo_decode_failed">Could not read this photo. Try another one.</string>
+    <string name="photo_crop_title">2 — Crop your sticker</string>
+    <string name="photo_crop_hint">Drag the frame to move it, drag a corner or edge to resize. Stickers are square (512×512).</string>
+    <string name="photo_preview_label">Sticker preview</string>
+    <string name="photo_remove_bg">Remove background</string>
+    <string name="photo_remove_bg_hint">Removes a solid-colour background. If the photo has no solid background, the original is kept.</string>
+    <string name="photo_bg_removed">Background removed.</string>
+    <string name="photo_bg_kept">No solid background found — original kept.</string>
+    <string name="photo_bg_would_erase">Background removal would erase the photo — original kept.</string>
+    <string name="photo_save_sticker">Save sticker</string>
+    <string name="photo_saving">Saving sticker…</string>
+    <string name="photo_saved">Sticker %1$d saved (%2$s KB) — %3$d of 3 needed for WhatsApp.</string>
+    <string name="photo_saved_full">Sticker %1$d saved (%2$s KB).</string>
+    <string name="photo_too_big">Still %1$s KB — over WhatsApp’s 100 KB limit for a static sticker.</string>
+    <string name="photo_save_failed">Could not save the sticker: %1$s</string>
+    <string name="photo_pack_full">Your pack already has 30 stickers — the WhatsApp maximum.</string>
+    <string name="photo_pack_title">Your pack</string>
+    <string name="photo_pack_name">My Photo Stickers</string>
+    <string name="photo_sticker_name">Sticker %1$d</string>
+    <string name="photo_count">Stickers in your pack: %1$d / 3 minimum</string>
+    <string name="photo_need_more">Add %1$d more sticker(s) — WhatsApp needs at least 3 per pack.</string>
+
+    <!-- Favorites / share polish (v1.8.0, Phase 4.2). -->
+    <string name="recent_packs">Recent packs</string>
+    <string name="share_pack_link">Share pack link</string>
+    <string name="share_pack_text">%1$s\nhttps://hub.stikora.workers.dev/pack/%2$d</string>
+    <string name="retry">Retry</string>
+    <string name="pack_cover_description">Pack cover</string>
+</resources>

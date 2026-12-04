@@ -624,3 +624,71 @@ test("v20: adminListSecurityEvents", async (t) => {
   t.assert.equal(typeof banned.id, "number");
   t.assert.equal(typeof banned.createdAt, "string");
 });
+
+/* v34 (Phase 4.1): follow creators — anon 401, self 400, phantom 400,
+   toggle on/off, live counts, follower/following lists, no duplicates. */
+test("v34: follow creators", async (t) => {
+  const OWNER_ID = "11111111-1111-4111-8111-111111111111";
+  const UNKNOWN_ID = "99999999-9999-4999-8999-999999999999";
+  // Anonymous follow attempt is rejected (401).
+  const anon = await call("toggleFollow", { userId: OWNER_ID });
+  t.assert.equal(anon.status, 401);
+  // Self-follow is rejected (400).
+  const self = await call("toggleFollow", { userId: OTHER_ID }, OTHER);
+  t.assert.equal(self.status, 400);
+  // Phantom target is rejected (400) for both the write and the read.
+  const phantom = await call("toggleFollow", { userId: UNKNOWN_ID }, OTHER);
+  t.assert.equal(phantom.status, 400);
+  const phantomCreator = await call("getCreator", { userId: UNKNOWN_ID });
+  t.assert.equal(phantomCreator.status, 400);
+
+  // Public creator view before following: real counts, not following.
+  // packCount counts PUBLISHED packs only (pack 1; draft pack 2 excluded).
+  const before = await call("getCreator", { userId: OWNER_ID });
+  t.assert.equal(before.status, 200);
+  t.assert.equal(before.body.creator.id, OWNER_ID);
+  t.assert.equal(before.body.creator.displayName, "Owner User");
+  t.assert.equal(before.body.creator.username, "owner_user");
+  t.assert.equal(before.body.creator.followerCount, 0);
+  t.assert.equal(before.body.creator.followingCount, 0);
+  t.assert.equal(before.body.creator.isFollowing, false);
+  // packCount counts PUBLISHED packs only. The exact number depends on
+  // earlier tests in this file (the v18 admin-publish test publishes the
+  // owner's draft pack), so assert the count matches the returned list
+  // and that the list holds the owner's published packs, newest first.
+  t.assert.equal(before.body.creator.packCount, before.body.packs.length);
+  t.assert.ok(before.body.packs.length >= 1);
+  t.assert.ok(before.body.packs.some((p) => p.id === PACK_PUBLISHED));
+  t.assert.ok(before.body.packs.every((p) => p.ownerId === OWNER_ID));
+  t.assert.ok(before.body.packs.every((p) => p.status === "published"));
+
+  // Follow: on, then off, then on again — exactly one row, never duplicates.
+  const on = await call("toggleFollow", { userId: OWNER_ID }, OTHER);
+  t.assert.equal(on.status, 200);
+  t.assert.deepEqual(on.body, { following: true, followerCount: 1 });
+  const after = await call("getCreator", { userId: OWNER_ID }, OTHER);
+  t.assert.equal(after.body.creator.followerCount, 1);
+  t.assert.equal(after.body.creator.isFollowing, true);
+  const followers = await call("listFollowers", { userId: OWNER_ID });
+  t.assert.equal(followers.status, 200);
+  t.assert.equal(followers.body.users.length, 1);
+  t.assert.equal(followers.body.users[0].id, OTHER_ID);
+  const following = await call("listFollowing", { userId: OTHER_ID });
+  t.assert.equal(following.status, 200);
+  t.assert.equal(following.body.users.length, 1);
+  t.assert.equal(following.body.users[0].id, OWNER_ID);
+  const stats = await call("getProfileStats", {}, OTHER);
+  t.assert.equal(stats.body.following, 1);
+
+  const off = await call("toggleFollow", { userId: OWNER_ID }, OTHER);
+  t.assert.deepEqual(off.body, { following: false, followerCount: 0 });
+  const onAgain = await call("toggleFollow", { userId: OWNER_ID }, OTHER);
+  t.assert.deepEqual(onAgain.body, { following: true, followerCount: 1 });
+  const followersAgain = await call("listFollowers", { userId: OWNER_ID });
+  t.assert.equal(followersAgain.body.users.length, 1); // still one row
+  // Cleanup: leave no follow rows behind for later tests.
+  const cleanup = await call("toggleFollow", { userId: OWNER_ID }, OTHER);
+  t.assert.deepEqual(cleanup.body, { following: false, followerCount: 0 });
+  const empty = await call("listFollowers", { userId: OWNER_ID });
+  t.assert.equal(empty.body.users.length, 0);
+});

@@ -27,6 +27,7 @@ import {
   type DownloadRow,
   type Env,
   type FavoriteRow,
+  type FollowRow,
   type LikeRow,
   type PackRow,
   type ProfileRow,
@@ -453,6 +454,7 @@ async function shapePacks(
       downloadCount: p.download_count,
       likeCount: p.like_count,
       stickerCount: packStickers.length,
+      ownerId: p.owner_id,
       ownerName: owner?.display_name ?? "",
       ownerUsername: owner?.username ?? "",
       liked: likePackIds.has(p.id),
@@ -463,6 +465,93 @@ async function shapePacks(
       createdAt: p.created_at,
     };
   });
+}
+
+/* --------------------------- creator shaping (v34) --------------------------- */
+
+interface ShapedCreator {
+  id: string;
+  displayName: string;
+  username: string;
+  bio: string;
+  avatarUrl: string | null;
+  packCount: number;
+  followerCount: number;
+  followingCount: number;
+  isFollowing: boolean;
+}
+
+/** Batched counts for a set of creators: followers, following, and
+ *  PUBLISHED packs only (draft counts never leak through a public
+ *  count). Bounded (v18): each list is capped at 1000 rows, so counts
+ *  saturate there on very large accounts — same convention as getHome. */
+async function shapeCreators(
+  client: SupabaseClient,
+  rows: ProfileRow[],
+  callerId: string | null,
+): Promise<ShapedCreator[]> {
+  if (rows.length === 0) return [];
+  const ids = rows.map((r) => r.id);
+  const { data: followerData } = await client
+    .from("follows")
+    .select("follower_id, following_id")
+    .in("following_id", ids)
+    .limit(1000);
+  const { data: followingData } = await client
+    .from("follows")
+    .select("follower_id, following_id")
+    .in("follower_id", ids)
+    .limit(1000);
+  const { data: packData } = await client
+    .from("sticker_packs")
+    .select("id, owner_id")
+    .eq("status", "published")
+    .in("owner_id", ids)
+    .limit(1000);
+  const followers = (Array.isArray(followerData) ? followerData : []) as FollowRow[];
+  const following = (Array.isArray(followingData) ? followingData : []) as FollowRow[];
+  const packs = asPackRows(packData);
+  let followedSet = new Set<string>();
+  if (callerId) {
+    const { data: mineData } = await client
+      .from("follows")
+      .select("following_id")
+      .eq("follower_id", callerId)
+      .in("following_id", ids);
+    followedSet = new Set(
+      ((Array.isArray(mineData) ? mineData : []) as FollowRow[]).map((f) => f.following_id),
+    );
+  }
+  return rows.map((r) => ({
+    id: r.id,
+    displayName: r.display_name,
+    username: r.username,
+    bio: r.bio,
+    avatarUrl: r.avatar_url,
+    packCount: packs.filter((p) => p.owner_id === r.id).length,
+    followerCount: followers.filter((f) => f.following_id === r.id).length,
+    followingCount: following.filter((f) => f.follower_id === r.id).length,
+    isFollowing: followedSet.has(r.id),
+  }));
+}
+
+/** The target creator must exist as a profile (400 otherwise — a follow
+ *  of a phantom user must not succeed). */
+async function getCreatorProfileOrThrow(ctx: ActionCtx, userId: string): Promise<ProfileRow> {
+  const profile = await fetchProfile(ctx.anon, userId);
+  if (!profile) throw badRequest("المستخدم غير موجود");
+  return profile;
+}
+
+/** Current follower count for one creator (bounded read, same 1000 cap). */
+async function readFollowerCount(ctx: ActionCtx, userId: string): Promise<number> {
+  const { data, error } = await ctx.anon
+    .from("follows")
+    .select("id")
+    .eq("following_id", userId)
+    .limit(1000);
+  throwIfError(error, "تعذّر قراءة المتابعين");
+  return Array.isArray(data) ? data.length : 0;
 }
 
 /* ------------------------------ target checks ------------------------------ */
@@ -525,6 +614,32 @@ async function assertCategoryExists(ctx: ActionCtx, categoryId: number | null | 
 
 function isUniqueViolation(error: { code?: string } | null): boolean {
   return !!error && error.code === "23505";
+}
+
+/**
+ * Publish-time WhatsApp compliance warnings (warn only — never blocks).
+ * Same rule vocabulary as the client validator (client/src/
+ * whatsappValidation.ts: count / dimensions / staticSize / animatedSize /
+ * mixed / emoji). The tray rule is deliberately NOT warned here: the site
+ * stores no 96x96 tray and the companion app generates one from the cover
+ * at import time, so a >50 KB cover file is not a publish problem. A read
+ * failure returns no warnings rather than failing the publish.
+ */
+async function whatsAppPublishWarnings(service: SupabaseClient, packId: number): Promise<string[]> {
+  const warnings: string[] = [];
+  const { data, error } = await service
+    .from("stickers")
+    .select("kind,width,height,size_bytes,emoji")
+    .eq("pack_id", packId);
+  if (error || !Array.isArray(data)) return warnings;
+  const stickers = data as Array<{ kind: string; width: number; height: number; size_bytes: number; emoji: string | null }>;
+  if (stickers.length < 3 || stickers.length > 30) warnings.push("count");
+  if (stickers.some((s) => s.width !== 512 || s.height !== 512)) warnings.push("dimensions");
+  if (stickers.some((s) => s.kind === "static" && s.size_bytes > 100 * 1024)) warnings.push("staticSize");
+  if (stickers.some((s) => s.kind === "animated" && s.size_bytes > 500 * 1024)) warnings.push("animatedSize");
+  if (stickers.some((s) => s.kind === "static") && stickers.some((s) => s.kind === "animated")) warnings.push("mixed");
+  if (stickers.some((s) => !s.emoji || !s.emoji.trim())) warnings.push("emoji");
+  return warnings;
 }
 
 /* --------------------------------- handlers -------------------------------- */
@@ -620,10 +735,17 @@ export const actions: Record<ActionName, Handler> = {
       .select("id")
       .eq("user_id", userId);
     throwIfError(favError, "تعذّر قراءة الإحصاءات");
+    // v34 (Phase 4.1): how many creators the caller follows.
+    const { data: followData, error: followError } = await ctx.anon
+      .from("follows")
+      .select("id")
+      .eq("follower_id", userId);
+    throwIfError(followError, "تعذّر قراءة الإحصاءات");
     return {
       myPacks: mine.length,
       publishedPacks: mine.filter((p) => p.status === "published").length,
       favorites: Array.isArray(favData) ? favData.length : 0,
+      following: Array.isArray(followData) ? followData.length : 0,
       // Pack-level sums only (sticker-level counts NOT included) — as before.
       totalDownloads: mine.reduce((s, p) => s + p.download_count, 0),
       totalLikes: mine.reduce((s, p) => s + p.like_count, 0),
@@ -1394,6 +1516,104 @@ export const actions: Record<ActionName, Handler> = {
     return { liked: delta === 1, likeCount };
   }),
 
+  // v34 (Phase 4.1): follow creators. Anonymous attempts are rejected
+  // (401 via requireUserId); self-follow is a 400; the unique pair
+  // index + the existing-row check make duplicate follows impossible
+  // (a concurrent insert racing the check reports "already following").
+  toggleFollow: handler("toggleFollow", async (ctx, args) => {
+    const userId = requireUserId(ctx.auth);
+    if (args.userId === userId) throw badRequest("لا يمكنك متابعة نفسك");
+    await getCreatorProfileOrThrow(ctx, args.userId);
+    const { data, error } = await ctx.anon
+      .from("follows")
+      .select("id")
+      .eq("follower_id", userId)
+      .eq("following_id", args.userId)
+      .limit(1);
+    throwIfError(error, "تعذّر قراءة المتابعة");
+    const existing = (Array.isArray(data) ? data : [])[0] as FollowRow | undefined;
+    let following: boolean;
+    if (existing) {
+      const { error: delError } = await ctx.anon.from("follows").delete().eq("id", existing.id);
+      throwIfError(delError, "تعذّر إلغاء المتابعة");
+      following = false;
+    } else {
+      const { error: insError } = await ctx.anon.from("follows").insert({
+        follower_id: userId,
+        following_id: args.userId,
+      });
+      // Unique-index race: another request already followed them — the
+      // follow still holds, so report following:true either way.
+      if (insError && !isUniqueViolation(insError)) throwIfError(insError, "تعذّر المتابعة");
+      following = true;
+    }
+    return { following, followerCount: await readFollowerCount(ctx, args.userId) };
+  }),
+
+  getCreator: handler("getCreator", async (ctx, args) => {
+    const callerId = ctx.auth.user?.id ?? null;
+    const profile = await getCreatorProfileOrThrow(ctx, args.userId);
+    const [creator] = await shapeCreators(ctx.anon, [profile], callerId);
+    if (!creator) throw badRequest("المستخدم غير موجود");
+    const { data, error } = await ctx.anon
+      .from("sticker_packs")
+      .select("*")
+      .eq("owner_id", args.userId)
+      .eq("status", "published")
+      .order("id", { ascending: false })
+      .limit(12);
+    throwIfError(error, "تعذّر قراءة حزم الصانع");
+    return { creator, packs: await shapePacks(ctx.anon, asPackRows(data), callerId) };
+  }),
+
+  listFollowers: handler("listFollowers", async (ctx, args) => {
+    const callerId = ctx.auth.user?.id ?? null;
+    await getCreatorProfileOrThrow(ctx, args.userId);
+    const { data, error } = await ctx.anon
+      .from("follows")
+      .select("follower_id")
+      .eq("following_id", args.userId)
+      .order("id", { ascending: false })
+      .limit(60);
+    throwIfError(error, "تعذّر قراءة المتابعين");
+    const ids = ((Array.isArray(data) ? data : []) as FollowRow[]).map((f) => f.follower_id);
+    if (ids.length === 0) return { users: [] };
+    const { data: profileData, error: profileError } = await ctx.anon
+      .from("profiles")
+      .select("id, display_name, username, bio, avatar_url, role, created_at, updated_at")
+      .in("id", ids);
+    throwIfError(profileError, "تعذّر قراءة المتابعين");
+    const byId = new Map(
+      ((Array.isArray(profileData) ? profileData : []) as ProfileRow[]).map((p) => [p.id, p]),
+    );
+    const ordered = ids.map((id) => byId.get(id)).filter((p): p is ProfileRow => !!p);
+    return { users: await shapeCreators(ctx.anon, ordered, callerId) };
+  }),
+
+  listFollowing: handler("listFollowing", async (ctx, args) => {
+    const callerId = ctx.auth.user?.id ?? null;
+    await getCreatorProfileOrThrow(ctx, args.userId);
+    const { data, error } = await ctx.anon
+      .from("follows")
+      .select("following_id")
+      .eq("follower_id", args.userId)
+      .order("id", { ascending: false })
+      .limit(60);
+    throwIfError(error, "تعذّر قراءة المتابَعين");
+    const ids = ((Array.isArray(data) ? data : []) as FollowRow[]).map((f) => f.following_id);
+    if (ids.length === 0) return { users: [] };
+    const { data: profileData, error: profileError } = await ctx.anon
+      .from("profiles")
+      .select("id, display_name, username, bio, avatar_url, role, created_at, updated_at")
+      .in("id", ids);
+    throwIfError(profileError, "تعذّر قراءة المتابَعين");
+    const byId = new Map(
+      ((Array.isArray(profileData) ? profileData : []) as ProfileRow[]).map((p) => [p.id, p]),
+    );
+    const ordered = ids.map((id) => byId.get(id)).filter((p): p is ProfileRow => !!p);
+    return { users: await shapeCreators(ctx.anon, ordered, callerId) };
+  }),
+
   recordDownload: handler("recordDownload", async (ctx, args) => {
     // Anonymous downloads allowed: user_id = auth.uid() or null.
     // A banned (but still signed-in) user may not record downloads either.
@@ -1685,7 +1905,11 @@ export const actions: Record<ActionName, Handler> = {
     // surface as an error, and a missing pack must not report "saved".
     throwIfError(error, "تعذّر مراجعة الحزمة");
     if (!Array.isArray(data) || data.length === 0) throw new ApiError(404, "الحزمة غير موجودة");
-    return { ok: true as const };
+    // Publish-time WhatsApp validation (warn only, never blocks): the admin
+    // is told the pack does not meet WhatsApp's rules, but the publish
+    // itself already succeeded above.
+    const whatsappWarnings = args.action === "publish" ? await whatsAppPublishWarnings(ctx.service, args.packId) : [];
+    return { ok: true as const, whatsappWarnings };
   }),
 
   adminResolveReport: handler("adminResolveReport", async (ctx, args) => {

@@ -16,7 +16,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Download, Film, Link2, Music, Pause, Play, Volume2, X } from "lucide-react";
-import { downloadBlob, formatBytes, useApp } from "./lib";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { api } from "./api";
+import { downloadBlob, fileToB64, formatBytes, useApp } from "./lib";
+import { computeWaveformPeaks, drawWaveform, type WaveformPeaks } from "./waveform";
+import { exportAnimatedWebp, type AnimatedWebpResult } from "./animatedWebp";
 import { AudioRecorder } from "./components";
 import {
   CROP_ASPECTS,
@@ -24,6 +28,7 @@ import {
   CropMagnifier,
   CropOverlay,
   CropPreviewCanvas,
+  FULL_CROP,
   measureContainBox,
   useCropTool,
 } from "./cropTool";
@@ -123,7 +128,8 @@ function fmtDuration(sec: number): string {
 }
 
 export function SoundStickerMaker() {
-  const { t, toast } = useApp();
+  const { t, toast, go, user } = useApp();
+  const queryClient = useQueryClient();
   const [videoFile, setVideoFile] = useState<File | null>(null);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [videoDuration, setVideoDuration] = useState(0);
@@ -135,6 +141,28 @@ export function SoundStickerMaker() {
   const [playing, setPlaying] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [webmNote, setWebmNote] = useState(false);
+  // v31 — volume (preview + MP4 export), waveform, animated WebP, save-to-pack.
+  const [volume, setVolume] = useState(1);
+  const [wavePeaks, setWavePeaks] = useState<WaveformPeaks | null>(null);
+  const [waveLoading, setWaveLoading] = useState(false);
+  const [webpExporting, setWebpExporting] = useState(false);
+  const [webpProgress, setWebpProgress] = useState<{ done: number; total: number } | null>(null);
+  const [webpResult, setWebpResult] = useState<AnimatedWebpResult | null>(null);
+  const [webpTooBig, setWebpTooBig] = useState(false);
+  const [saveTarget, setSaveTarget] = useState("new");
+  const [savePackName, setSavePackName] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [savedPackId, setSavedPackId] = useState<number | null>(null);
+  const waveCanvasRef = useRef<HTMLCanvasElement>(null);
+  const didDefaultPackRef = useRef(false);
+  // v31 — the user's own packs for the save-to-pack picker (Worker action
+  // listPacks, same as the profile page; fetched only when signed in).
+  const myPacksQ = useQuery({
+    queryKey: ["packs-mine-sound"],
+    queryFn: () =>
+      api.listPacks({ query: "", type: "all", sort: "newest", categoryId: null, scope: "mine", limit: 40 }),
+    enabled: !!user && !!videoUrl,
+  });
   // v16 — clip selection: start + duration (1–10 s) applied to both export
   // paths. Default: start 0, duration min(videoDuration, 10).
   const [clipStart, setClipStartState] = useState(0);
@@ -212,6 +240,13 @@ export function SoundStickerMaker() {
     setAudioUrl(null);
     setPlaying(false);
     setWebmNote(false);
+    setVolume(1);
+    setWavePeaks(null);
+    setWebpResult(null);
+    setWebpTooBig(false);
+    setSavedPackId(null);
+    setSaveTarget("new");
+    didDefaultPackRef.current = false;
     disableCrop();
   };
 
@@ -320,6 +355,17 @@ export function SoundStickerMaker() {
     setClipDurationState(dur);
   };
 
+  // v31 — tap the waveform to move the clip start (original-audio mode
+  // only: there the waveform times ARE the video times). Attached audio
+  // always plays from 0, so its waveform is display-only.
+  const onWaveformClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (audioMode !== "original" || !wavePeaks) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const frac = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+    setClipStart(frac * (wavePeaks.duration || videoDuration));
+  };
+
   // v23 — crop helpers live in ./cropTool (useCropTool above). The rect is
   // clamped so it always stays inside the frame (min side 5%).
 
@@ -339,6 +385,63 @@ export function SoundStickerMaker() {
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, [videoUrl]);
+
+  // v31 — volume applies to the preview elements live (video + attached
+  // audio). The export path applies it through a GainNode instead, so the
+  // preview level is the exported level.
+  useEffect(() => {
+    if (videoRef.current) videoRef.current.volume = volume;
+    if (audioRef.current) audioRef.current.volume = volume;
+  }, [volume, videoUrl, audioUrl]);
+
+  // v31 — decode the audio track into waveform peaks whenever the source
+  // changes: the video's own audio in "original" mode, the attached /
+  // recorded file in "attached" mode. A decode failure (no audio track,
+  // undecodable codec) just means no waveform — the sliders keep working.
+  useEffect(() => {
+    let cancelled = false;
+    setWavePeaks(null);
+    if (!videoFile) return;
+    if (audioMode === "attached" && !audioFile) return;
+    const src = audioMode === "attached" && audioFile ? audioFile : videoFile;
+    setWaveLoading(true);
+    void computeWaveformPeaks(src).then((p) => {
+      if (cancelled) return;
+      setWavePeaks(p);
+      setWaveLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [videoFile, audioFile, audioMode]);
+
+  // v31 — redraw the waveform when the peaks, the clip, or the playhead
+  // moves. In "attached" mode the peaks span the audio file (which always
+  // plays from 0), so the highlight is [0, clipDuration]; in "original"
+  // mode the peaks span the video, so the highlight is the clip itself.
+  useEffect(() => {
+    const canvas = waveCanvasRef.current;
+    if (!canvas || !wavePeaks) return;
+    const dur = wavePeaks.duration || videoDuration;
+    if (dur <= 0) return;
+    drawWaveform(canvas, wavePeaks, {
+      clipStart: audioMode === "attached" ? 0 : clipStart,
+      clipEnd: audioMode === "attached" ? clipDuration : clipStart + clipDuration,
+      duration: dur,
+      playhead: audioMode === "original" ? videoTick : null,
+    });
+  }, [wavePeaks, clipStart, clipDuration, videoDuration, videoTick, audioMode]);
+
+  // v31 — smart default for the save-to-pack picker: the user's most
+  // recent pack, so saving is one tap; "new pack" stays one tap away.
+  // Runs once per packs load, never overrides a choice the user made.
+  useEffect(() => {
+    const packs = myPacksQ.data?.packs;
+    if (!packs || didDefaultPackRef.current) return;
+    didDefaultPackRef.current = true;
+    const first = packs[0];
+    if (first) setSaveTarget(String(first.id));
+  }, [myPacksQ.data]);
 
   // v23 — drag/resize/keyboard handling lives in ./cropTool (CropOverlay).
   // Enabling crop re-measures the picture box once layout settles, so the
@@ -447,10 +550,11 @@ export function SoundStickerMaker() {
     const cropOn =
       cropEnabled && !(crop.x <= 0.001 && crop.y <= 0.001 && crop.w >= 0.999 && crop.h >= 0.999);
 
-    // Path 1a — original audio, whole video, no crop: the source video
-    // already carries the sound, so download it unchanged (lossless, no
-    // re-encode).
-    if (audioMode === "original" && wholeClip && !cropOn) {
+    // Path 1a — original audio, whole video, no crop, full volume: the
+    // source video already carries the sound, so download it unchanged
+    // (lossless, no re-encode). A lowered volume needs the re-encode
+    // path below, where the GainNode applies it.
+    if (audioMode === "original" && wholeClip && !cropOn && volume >= 0.999) {
       const ext = videoFile.type === "video/mp4" ? "mp4" : videoFile.name.split(".").pop() || "mp4";
       const base = videoFile.name.replace(/\.[^.]+$/, "").replace(/\s+/g, "-") || "sound-sticker";
       downloadBlob(videoFile, `${base}.${ext}`);
@@ -508,6 +612,10 @@ export function SoundStickerMaker() {
         vTrack = canvasTrack;
       }
       let aTrack: MediaStreamTrack | undefined;
+      // v31 — volume: when the slider is below full, route the audio
+      // through a GainNode so the exported file carries the preview
+      // level. At full volume the direct path below is unchanged.
+      const applyVolume = volume < 0.999;
       if (audioMode === "attached" && audioEl) {
         const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
         if (!AC) throw new Error("no-audio-context");
@@ -515,8 +623,36 @@ export function SoundStickerMaker() {
         audioCtxRef.current = ctx;
         const src = ctx.createMediaElementSource(audioEl);
         const dest = ctx.createMediaStreamDestination();
-        src.connect(dest);
-        src.connect(ctx.destination);
+        if (applyVolume) {
+          // The element's own volume is the preview control; during the
+          // export the GainNode is the single volume control, so the
+          // element is set to full to avoid applying the level twice.
+          audioEl.volume = 1;
+          const gain = ctx.createGain();
+          gain.gain.value = volume;
+          src.connect(gain);
+          gain.connect(dest);
+          gain.connect(ctx.destination);
+        } else {
+          src.connect(dest);
+          src.connect(ctx.destination);
+        }
+        aTrack = dest.stream.getAudioTracks()[0];
+        if (!aTrack) throw new Error("no-tracks");
+      } else if (applyVolume) {
+        // Original audio at a lowered volume: tap the captured stream
+        // through a GainNode. (captureStream carries the raw media audio,
+        // unaffected by the element's volume, so the gain is applied once.)
+        const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!AC) throw new Error("no-audio-context");
+        ctx = new AC();
+        audioCtxRef.current = ctx;
+        const streamSrc = ctx.createMediaStreamSource(vStream);
+        const dest = ctx.createMediaStreamDestination();
+        const gain = ctx.createGain();
+        gain.gain.value = volume;
+        streamSrc.connect(gain);
+        gain.connect(dest);
         aTrack = dest.stream.getAudioTracks()[0];
         if (!aTrack) throw new Error("no-tracks");
       } else {
@@ -555,11 +691,109 @@ export function SoundStickerMaker() {
       drawStop?.();
       videoEl.pause();
       audioEl?.pause();
+      // v31 — the export may have set the audio element to full volume
+      // (GainNode carried the level instead); restore the slider level.
+      if (audioEl) audioEl.volume = volume;
       videoEl.loop = wasLoop;
       void ctx?.close().catch(() => undefined);
       audioCtxRef.current = null;
       recRef.current = null;
       setExporting(false);
+    }
+  };
+
+  // v31 — animated WebP export: the selected clip as a silent 512×512
+  // animated sticker (same quality ladder as the app, ≤500 KB). The
+  // result is kept in state so save-to-pack can reuse it without
+  // re-exporting. Honest wording throughout: WebP carries NO sound.
+  const exportWebp = async (): Promise<AnimatedWebpResult | null> => {
+    const videoEl = videoRef.current;
+    if (!videoFile || !videoEl) { toast(t.soundNoVideo, "err"); return null; }
+    if (webpExporting) return null;
+    setWebpExporting(true);
+    setWebpTooBig(false);
+    setWebpProgress({ done: 0, total: 1 });
+    const wasLoop = videoEl.loop;
+    try {
+      videoEl.pause();
+      audioRef.current?.pause();
+      videoEl.loop = false;
+      const cropOn =
+        cropEnabled && !(crop.x <= 0.001 && crop.y <= 0.001 && crop.w >= 0.999 && crop.h >= 0.999);
+      const result = await exportAnimatedWebp({
+        video: videoEl,
+        start: clipStart,
+        duration: clipDuration,
+        crop: cropOn ? crop : FULL_CROP,
+        onProgress: (done, total) => setWebpProgress({ done, total }),
+      });
+      setWebpResult(result);
+      if (result.overLimit) {
+        setWebpTooBig(true);
+        toast(t.soundWebpTooBig, "err");
+      } else {
+        downloadBlob(result.blob, "sound-sticker.webp");
+        toast(t.soundWebpExported);
+      }
+      return result;
+    } catch {
+      toast(t.soundWebpFailed, "err");
+      return null;
+    } finally {
+      videoEl.loop = wasLoop;
+      try { videoEl.currentTime = clipStart; } catch { /* ignore */ }
+      setWebpExporting(false);
+      setWebpProgress(null);
+    }
+  };
+
+  // v31 — save the exported WebP into the user's pack, through the same
+  // Worker actions the Maker uses (createPack / addSticker / updatePack)
+  // — no direct REST writes. A new pack is created as a draft, so a
+  // one-sticker pack is never silently published; the cover is set only
+  // for a brand-new pack, never changed on an existing one.
+  const saveToPack = async () => {
+    if (!user) return;
+    if (!videoRef.current) { toast(t.soundNoVideo, "err"); return; }
+    if (saving || webpExporting) return;
+    setSaving(true);
+    try {
+      let result = webpResult;
+      if (result?.overLimit) { toast(t.soundSavePackTooBig, "err"); return; }
+      if (!result) {
+        result = await exportWebp();
+        if (!result) return;
+        if (result.overLimit) { toast(t.soundSavePackTooBig, "err"); return; }
+      }
+      const isNew = saveTarget === "new";
+      let packId: number;
+      if (isNew) {
+        const name = savePackName.trim() || t.soundSavePackDefaultName;
+        ({ packId } = await api.createPack({ name, publish: "draft" }));
+      } else {
+        packId = Number(saveTarget);
+        if (!Number.isFinite(packId)) throw new Error("bad-pack");
+      }
+      const { dataBase64 } = await fileToB64(result.blob);
+      const stickerName = (videoFile?.name || "sound-sticker").replace(/\.[^.]+$/, "") || "sound-sticker";
+      const { stickerId } = await api.addSticker({
+        packId,
+        name: stickerName,
+        emoji: "🔊",
+        dataBase64,
+        mimeType: "image/webp",
+        kind: "animated",
+        width: 512,
+        height: 512,
+      });
+      if (isNew) await api.updatePack({ packId, coverStickerId: stickerId });
+      queryClient.invalidateQueries();
+      setSavedPackId(packId);
+      toast(t.soundSavePackDone);
+    } catch {
+      toast(t.soundSavePackFailed, "err");
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -701,6 +935,28 @@ export function SoundStickerMaker() {
               <div className="mx-auto mt-4 max-w-[480px] rounded-2xl bg-white/5 p-4 text-start">
                 <p className="text-sm font-black">{t.soundClipTitle}</p>
                 <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">{t.soundClipHint}</p>
+                {/* v31 — waveform of the audio track on the trim timeline;
+                    the green region is the clip that will be exported.
+                    Tap it (original-audio mode) to move the clip start. */}
+                <div className="mt-3">
+                  <p className="text-xs font-bold">{t.soundWaveformTitle}</p>
+                  {waveLoading ? (
+                    <p className="mt-1 text-[11px] text-[var(--dim)]">{t.soundWaveformLoading}</p>
+                  ) : wavePeaks ? (
+                    <>
+                      <canvas
+                        ref={waveCanvasRef}
+                        className={`mt-1 w-full rounded-xl bg-black/40 ${audioMode === "original" ? "cursor-pointer" : ""}`}
+                        style={{ height: 64 }}
+                        onClick={onWaveformClick}
+                        aria-label={t.soundWaveformTitle}
+                      />
+                      {audioMode === "original" && (
+                        <p className="mt-1 text-[11px] leading-relaxed text-[var(--dim)]">{t.soundWaveformHint}</p>
+                      )}
+                    </>
+                  ) : null}
+                </div>
                 <div className="mt-3">
                   <div className="flex items-center justify-between gap-2 text-xs font-bold">
                     <label htmlFor="clip-start">{t.soundClipStart}</label>
@@ -869,6 +1125,28 @@ export function SoundStickerMaker() {
               </div>
             </div>
 
+            {/* v31 — volume: preview level, and the exported MP4 audio level. */}
+            <div className="mx-auto mt-4 max-w-[480px]">
+              <div className="flex items-center justify-between gap-2 text-xs font-bold">
+                <label htmlFor="sound-volume" className="flex items-center gap-1.5">
+                  <Volume2 size={14} className="text-[#25D366]" /> {t.soundVolume}
+                </label>
+                <span>{Math.round(volume * 100)}%</span>
+              </div>
+              <input
+                id="sound-volume"
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={Math.round(volume * 100)}
+                onChange={(e) => setVolume(Number(e.target.value) / 100)}
+                className="mt-1 w-full"
+                aria-label={t.soundVolume}
+              />
+              <p className="mt-1 text-[11px] leading-relaxed text-[var(--dim)]">{t.soundVolumeHint}</p>
+            </div>
+
             {/* Step 3 — preview with sound + export */}
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
               <button type="button" className="glass-soft flex items-center gap-2 rounded-full px-5 py-3 text-sm font-bold" onClick={() => void togglePlay()} disabled={exporting}>
@@ -877,10 +1155,75 @@ export function SoundStickerMaker() {
               <button type="button" className="btn-primary flex items-center gap-2 rounded-full px-5 py-3 text-sm" disabled={exporting || !videoFile || (audioMode === "attached" && !audioFile)} onClick={() => void exportMp4()}>
                 <Download size={16} /> {exporting ? t.soundExporting : t.soundExportMp4}
               </button>
+              {/* v31 — animated WebP export (silent sticker; sound stays in MP4). */}
+              <button type="button" className="glass-soft flex items-center gap-2 rounded-full px-5 py-3 text-sm font-bold" disabled={exporting || webpExporting || saving || !videoFile} onClick={() => void exportWebp()}>
+                <Download size={16} /> {webpExporting && webpProgress ? `${t.soundExportingWebp} ${webpProgress.done}/${webpProgress.total}` : t.soundExportWebp}
+              </button>
             </div>
             {webmNote && (
               <p className="mx-auto mt-3 max-w-[480px] rounded-xl bg-[#FFC531]/15 px-3 py-2 text-center text-xs font-bold text-[#FFC531]">{t.soundWebmNote}</p>
             )}
+            {webpTooBig && (
+              <p className="mx-auto mt-3 max-w-[480px] rounded-xl bg-[#FFC531]/15 px-3 py-2 text-center text-xs font-bold text-[#FFC531]">{t.soundWebpTooBig}</p>
+            )}
+            {webpResult && !webpTooBig && (
+              <p className="mx-auto mt-3 max-w-[480px] rounded-xl bg-[#25D366]/15 px-3 py-2 text-center text-xs font-bold text-[#25D366]">{t.soundWebpNoSound}</p>
+            )}
+
+            {/* v31 — Step 4: save the animated sticker into the user's pack. */}
+            <div className="mx-auto mt-5 max-w-[480px] rounded-2xl bg-white/5 p-4 text-start">
+              <p className="text-sm font-black">{t.soundSavePackTitle}</p>
+              <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">{t.soundSavePackHint}</p>
+              {!user ? (
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-bold">{t.soundSavePackNeedLogin}</span>
+                  <button type="button" className="btn-primary rounded-full px-4 py-2 text-xs" onClick={() => go({ name: "profile" })}>
+                    {t.soundSavePackGoLogin}
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="mt-3 flex gap-2">
+                    <select
+                      value={saveTarget}
+                      onChange={(e) => { setSaveTarget(e.target.value); setSavedPackId(null); }}
+                      className="min-w-0 flex-1 rounded-full border border-white/15 bg-white/5 px-3 py-2 text-sm"
+                      aria-label={t.soundSavePackTitle}
+                    >
+                      <option value="new">{t.soundSavePackNew}</option>
+                      {(myPacksQ.data?.packs ?? []).map((p) => (
+                        <option key={p.id} value={String(p.id)}>
+                          {p.name} ({p.stickerCount})
+                        </option>
+                      ))}
+                    </select>
+                    <button type="button" className="btn-primary shrink-0 rounded-full px-4 py-2 text-sm" disabled={saving || webpExporting || exporting} onClick={() => void saveToPack()}>
+                      {saving ? t.soundSavePackSaving : t.soundSavePackButton}
+                    </button>
+                  </div>
+                  {saveTarget === "new" && (
+                    <>
+                      <input
+                        value={savePackName}
+                        onChange={(e) => setSavePackName(e.target.value)}
+                        placeholder={t.soundSavePackDefaultName}
+                        className="mt-2 w-full rounded-full border border-white/15 bg-white/5 px-3 py-2 text-sm"
+                        aria-label={t.soundSavePackName}
+                      />
+                      <p className="mt-1 text-[11px] leading-relaxed text-[var(--dim)]">{t.soundSavePackDraftNote}</p>
+                    </>
+                  )}
+                  {savedPackId !== null && (
+                    <p className="mt-2 flex flex-wrap items-center gap-2 text-xs font-bold text-[#25D366]">
+                      {t.soundSavePackDone}
+                      <button type="button" className="glass-soft rounded-full px-3 py-1" onClick={() => go({ name: "pack", packId: savedPackId })}>
+                        {t.soundSavePackView}
+                      </button>
+                    </p>
+                  )}
+                </>
+              )}
+            </div>
           </>
         )}
       </div>

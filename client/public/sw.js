@@ -11,7 +11,7 @@
 //   app shell ("/") as the offline fallback.
 // - Cache name is versioned; old caches are deleted on activate.
 
-const CACHE_NAME = "stickerhub-v22";
+const CACHE_NAME = "stickerhub-v34";
 const APP_SHELL = "/";
 
 const STATIC_CACHE_PATHS = [

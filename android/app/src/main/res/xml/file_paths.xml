@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FileProvider paths (SoundMaker v1.3.0): only the app cache, where
+     exported sound-sticker videos are written before sharing. -->
+<paths>
+    <cache-path name="sound_exports" path="." />
+</paths>

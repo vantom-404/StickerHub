@@ -114,6 +114,14 @@ export interface LikeRow {
   created_at: string;
 }
 
+/** v34 (Phase 4.1): one row per "follower_id follows following_id". */
+export interface FollowRow {
+  id: number;
+  follower_id: string;
+  following_id: string;
+  created_at: string;
+}
+
 export interface DownloadRow {
   id: number;
   user_id: string | null;

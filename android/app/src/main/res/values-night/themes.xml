@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- StickerHub theme, night variant — kept identical to the
+     values/themes.xml style (same name, same DayNight parent):
+     every activity forces MODE_NIGHT_YES, so the night resources
+     always win; the default palette is dark too, so this file is a
+     no-op safety net, not a second theme. -->
+<resources>
+    <style name="Theme.StickerHubStickers" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/sticker_primary</item>
+        <item name="colorPrimaryVariant">@color/sticker_primary_variant</item>
+        <item name="colorOnPrimary">@color/sticker_on_primary</item>
+        <item name="colorSecondary">@color/sticker_secondary</item>
+        <item name="colorSecondaryContainer">@color/sticker_secondary_container</item>
+        <item name="colorOnSecondaryContainer">@color/sticker_on_secondary_container</item>
+        <item name="colorSurface">@color/sticker_surface</item>
+        <item name="colorOnSurface">@color/sticker_text</item>
+        <item name="colorSurfaceVariant">@color/sticker_surface_variant</item>
+        <item name="colorOnSurfaceVariant">@color/sticker_text_secondary</item>
+        <item name="android:colorBackground">@color/sticker_background</item>
+        <item name="colorOnBackground">@color/sticker_text</item>
+        <item name="colorError">@color/sticker_error</item>
+        <item name="android:statusBarColor">@color/sticker_surface</item>
+        <item name="android:navigationBarColor">@color/sticker_surface</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="shapeAppearanceSmallComponent">@style/ShapeAppearance.StickerHub.Small</item>
+        <item name="shapeAppearanceMediumComponent">@style/ShapeAppearance.StickerHub.Medium</item>
+        <item name="shapeAppearanceLargeComponent">@style/ShapeAppearance.StickerHub.Large</item>
+        <!-- Splash screen (API 31+; ignored on older versions). -->
+        <item name="android:windowSplashScreenBackground">#0B1020</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">#0B1020</item>
+    </style>
+</resources>

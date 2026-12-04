@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  StickerHub Stickers — companion app for adding StickerHub packs to WhatsApp.
+
+  APP-NAME DEVIATION (mandatory, see README.md): the app label is
+  "StickerHub Stickers", NOT "StickerHub – WhatsApp Stickers" as the
+  original spec asked — WhatsApp's brand guidelines forbid "WhatsApp" in
+  the app / Play-listing name. WhatsApp is mentioned only in the store
+  description (with keyword WAStickerApps) and in in-app copy.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Needed on API 33+ to post the "pack added" notification; optional. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- SoundMaker (v1.3.0): pick videos/audio on API 33+, record voice. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Photo to Sticker (v1.7.0): take a photo with the camera. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+
+    <!-- Android 11+ package visibility: without these <queries> entries the
+         app cannot see whether WhatsApp is installed and cannot resolve
+         WhatsApp's whitelist provider — both checks would silently fail. -->
+    <queries>
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
+    </queries>
+
+    <application
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.StickerHubStickers">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!-- App Link: https://hub.stikora.workers.dev/pack/<id>
+                 autoVerify=true makes Android verify assetlinks.json on the
+                 site; until the site serves it (website slice), the link
+                 still works as a deep link via the chooser. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="hub.stikora.workers.dev"
+                    android:pathPattern="/pack/.*"
+                    android:scheme="https" />
+            </intent-filter>
+
+            <!-- Fallback custom scheme, used by the website when App Links
+                 are not verified yet: stickerhub://pack/<id> -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="pack"
+                    android:scheme="stickerhub" />
+            </intent-filter>
+        </activity>
+
+        <!-- Sound-sticker maker (v1.3.0). Internal screen, not exported. -->
+        <activity
+            android:name=".ui.SoundMakerActivity"
+            android:exported="false" />
+
+        <!-- Photo-to-sticker maker (v1.7.0). Internal screen, not exported. -->
+        <activity
+            android:name=".ui.PhotoMakerActivity"
+            android:exported="false" />
+
+        <!-- Official WhatsApp ContentProvider contract (contract doc §2).
+             exported=true + readPermission are REQUIRED: WhatsApp reads
+             this provider as an external caller under that permission. -->
+        <provider
+            android:name=".StickerContentProvider"
+            android:authorities="${contentProviderAuthority}"
+            android:enabled="true"
+            android:exported="true"
+            android:readPermission="com.whatsapp.sticker.READ" />
+
+        <!-- Shares exported sound-sticker videos from the app cache
+             (SoundMaker, v1.3.0). Cache-only: no other files exposed. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+    </application>
+
+</manifest>

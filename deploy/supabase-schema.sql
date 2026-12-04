@@ -183,6 +183,20 @@ create table if not exists public.likes (
   check (pack_id is not null or sticker_id is not null)
 );
 
+-- ---------------------------------------------------------------- follows ---
+-- v34 (Phase 4.1): one row per "A follows B". A user cannot follow
+-- themselves (CHECK + Worker 400); the unique pair makes duplicate
+-- follows impossible. Follows are publicly readable (like profiles);
+-- a user manages only rows where they are the follower.
+
+create table if not exists public.follows (
+  id bigint generated always as identity primary key,
+  follower_id uuid not null references public.profiles (id) on delete cascade,
+  following_id uuid not null references public.profiles (id) on delete cascade,
+  created_at timestamptz not null default now(),
+  check (follower_id <> following_id)
+);
+
 -- -------------------------------------------------------------- downloads ---
 
 create table if not exists public.downloads (
@@ -227,6 +241,10 @@ create unique index if not exists uq_likes_user_pack
   on public.likes (user_id, pack_id) where pack_id is not null;
 create unique index if not exists uq_likes_user_sticker
   on public.likes (user_id, sticker_id) where sticker_id is not null;
+create unique index if not exists uq_follows_pair
+  on public.follows (follower_id, following_id);
+create index if not exists idx_follows_follower on public.follows (follower_id);
+create index if not exists idx_follows_following on public.follows (following_id);
 create index if not exists idx_downloads_pack on public.downloads (pack_id);
 create index if not exists idx_downloads_created on public.downloads (created_at desc);
 create index if not exists idx_reports_status on public.reports (status);
@@ -262,6 +280,7 @@ alter table public.stickers enable row level security;
 alter table public.sticker_audio enable row level security;
 alter table public.favorites enable row level security;
 alter table public.likes enable row level security;
+alter table public.follows enable row level security;
 alter table public.downloads enable row level security;
 alter table public.reports enable row level security;
 
@@ -354,6 +373,15 @@ drop policy if exists "users manage own likes" on public.likes;
 create policy "users manage own likes" on public.likes
   for all using (user_id = auth.uid()) with check (user_id = auth.uid());
 
+-- follows: publicly readable (like profiles); each user manages only
+-- rows where they are the follower.
+drop policy if exists "follows are public" on public.follows;
+create policy "follows are public" on public.follows
+  for select using (true);
+drop policy if exists "users manage own follows" on public.follows;
+create policy "users manage own follows" on public.follows
+  for all using (follower_id = auth.uid()) with check (follower_id = auth.uid());
+
 -- downloads: anyone may record a download (anonymous rows have user_id null);
 -- a signed-in user sees only their own download rows.
 drop policy if exists "anyone records downloads" on public.downloads;
@@ -373,11 +401,21 @@ create policy "users read own reports" on public.reports
 
 -- ======================================================== storage buckets ==
 
-insert into storage.buckets (id, name, public)
+-- v30 (Phase 3.3, H-10 residual): bound each bucket at the largest
+-- Worker-enforced cap that targets it, so a direct-Storage upload can
+-- never exceed what the Worker itself would accept. sticker-images
+-- carries audio too (attachAudio, max 5 MB) — NOT 2 MB: a 2 MB limit
+-- here would reject the Worker's own legitimate audio uploads
+-- (worker/src/actions.ts attachAudio, settings.maxAudioBytes 5242880).
+-- user-avatars: only avatars, Worker cap 2 MB. sticker-packs: only
+-- ZIPs, Worker cap 10 MB. NOTE: `on conflict do nothing` means this
+-- only applies to fresh installs — existing projects need the UPDATE in
+-- deploy/supabase-storage-limits-v30.sql (dashboard step).
+insert into storage.buckets (id, name, public, file_size_limit)
 values
-  ('sticker-images', 'sticker-images', true),
-  ('sticker-packs', 'sticker-packs', true),
-  ('user-avatars', 'user-avatars', true)
+  ('sticker-images', 'sticker-images', true, 5242880),
+  ('sticker-packs', 'sticker-packs', true, 10485760),
+  ('user-avatars', 'user-avatars', true, 2097152)
 on conflict (id) do nothing;
 
 -- Public read for the three StickerHub buckets.
@@ -459,6 +497,9 @@ grant select, insert, update, delete on public.sticker_audio to authenticated;
 
 grant select, insert, update, delete on public.favorites to authenticated;
 grant select, insert, update, delete on public.likes to authenticated;
+
+grant select on public.follows to anon, authenticated;
+grant select, insert, delete on public.follows to authenticated;
 
 grant insert on public.downloads to anon;
 grant select, insert on public.downloads to authenticated;

@@ -1,0 +1,1 @@
+[{"relation":["delegate_permission/common.handle_all_urls","delegate_permission/common.use_as_origin"],"target":{"namespace":"android_app","package_name":"dev.stickerhub.stickers","sha256_cert_fingerprints":["47:35:BD:43:01:9A:09:E8:30:01:58:74:7C:DC:A6:21:19:5E:79:6E:12:E3:27:42:8B:CD:B2:14:2C:01:CA:92"]}}]

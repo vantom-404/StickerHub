@@ -57,6 +57,8 @@ const TABLE_DEFAULTS = {
   },
   favorites: { created_at: NOW },
   likes: { created_at: NOW },
+  // v34 (Phase 4.1): follow creators.
+  follows: { created_at: NOW },
   downloads: { kind: "pack_zip", created_at: NOW },
   reports: { status: "open", created_at: NOW },
   security_events: { created_at: NOW },
@@ -67,6 +69,8 @@ const TABLE_DEFAULTS = {
 const UNIQUE_INDEXES = {
   favorites: [["user_id", "pack_id"], ["user_id", "sticker_id"]],
   likes: [["user_id", "pack_id"], ["user_id", "sticker_id"]],
+  // v34 (Phase 4.1): one follow row per (follower, following) pair.
+  follows: [["follower_id", "following_id"]],
   profiles: [["username"]],
   app_settings: [["key"]],
 };
@@ -104,6 +108,8 @@ function seedTables(origin) {
     ],
     favorites: [],
     likes: [],
+    // v34 (Phase 4.1): no follows seeded — tests create their own.
+    follows: [],
     downloads: [],
     reports: [],
     // v20: seeded audit trail (created by the v18 migration in production).

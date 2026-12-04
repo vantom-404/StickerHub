@@ -3,9 +3,10 @@
 
 import { lazy, Suspense, useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Compass, Home, Images, LayoutGrid, ShieldCheck, UploadCloud, User, Wand2 } from "lucide-react";
+import { Compass, Heart, Home, Images, LayoutGrid, Plus, ShieldCheck, UploadCloud, User, Wand2 } from "lucide-react";
 import { api, onApiError } from "./api";
 import { AppProvider, routeUrl, useApp, type Route } from "./lib";
+import { applyMeta, getMetaOverride, routeMeta, subscribeMetaOverride } from "./seo";
 import { dicts, type Lang } from "./i18n";
 import { Footer, NotFoundView } from "./components";
 import { useCloud } from "./supabase";
@@ -18,6 +19,8 @@ import { ProfilePage } from "./pages-user";
 const MakerPage = lazy(() => import("./Maker").then((m) => ({ default: m.MakerPage })));
 const UploadPage = lazy(() => import("./pages-upload").then((m) => ({ default: m.UploadPage })));
 const AdminPage = lazy(() => import("./pages-admin").then((m) => ({ default: m.AdminPage })));
+// v34 (Phase 4.1): creator profiles lazy-load like the other heavy routes.
+const CreatorPage = lazy(() => import("./pages-creator").then((m) => ({ default: m.CreatorProfilePage })));
 
 function RouteFallback() {
   return (
@@ -28,12 +31,27 @@ function RouteFallback() {
 }
 
 function Shell() {
-  const { t, lang, setLang, route, go, user, dir, toast } = useApp();
+  const { t, lang, setLang, route, go, user, dir, toast, categories } = useApp();
 
   useEffect(() => {
     document.documentElement.lang = lang;
     document.documentElement.dir = dir;
   }, [lang, dir]);
+
+  // Per-route SEO metadata (Phase 2.2): document.title + description
+  // (+ og/twitter mirrors) follow the current route and language. A pack
+  // page with loaded data overrides this via setMetaOverride; the
+  // override wins here so a late categories change never clobbers a
+  // loaded pack title. The effect also subscribes to override changes:
+  // when a pack page unmounts and clears its override, the base metadata
+  // for the current route is re-applied (see subscribeMetaOverride in
+  // seo.ts — without this, a stale pack-404 title could survive the
+  // navigation to the next route).
+  useEffect(() => {
+    const apply = () => applyMeta(getMetaOverride() ?? routeMeta(route, t, lang, categories));
+    apply();
+    return subscribeMetaOverride(apply);
+  }, [route, lang, t, categories]);
 
   // Recovery-link arrival (?recovery=1) must land on the Account page,
   // where the new-password form lives — not on Home (v22, finding #1:
@@ -76,9 +94,23 @@ function Shell() {
     { route: { name: "categories" }, label: t.navCategories, icon: <LayoutGrid size={20} />, key: "categories" },
     { route: { name: "profile" }, label: t.profile, icon: <User size={20} />, key: "profile" },
   ];
-  const mobileNavItems = navItems.filter((i) => ["home", "explore", "gallery", "maker", "profile"].includes(i.key));
-  const isActive = (key: string) =>
-    route.name === key || (key === "explore" && route.name === "pack");
+  // 2.1: bottom nav follows the user's home-screen concept (dark theme):
+  // Home, Discover, Create (+) as a raised center button, Favorites,
+  // Profile. Every item maps to an existing route/view — no new screens.
+  const mobileNavItems: Array<{ route: Route; label: string; icon: React.ReactNode; key: string; center?: boolean }> = [
+    { route: { name: "home" }, label: t.home, icon: <Home size={20} />, key: "home" },
+    { route: { name: "explore" }, label: t.explore, icon: <Compass size={20} />, key: "explore" },
+    { route: { name: "maker" }, label: t.navCreate, icon: <Plus size={24} />, key: "create", center: true },
+    { route: { name: "profile", tab: "favorites" }, label: t.myFavorites, icon: <Heart size={20} />, key: "favorites" },
+    { route: { name: "profile" }, label: t.profile, icon: <User size={20} />, key: "profile" },
+  ];
+  const isActive = (key: string) => {
+    if (key === "favorites") return route.name === "profile" && route.tab === "favorites";
+    if (key === "profile") return route.name === "profile" && route.tab !== "favorites";
+    if (key === "create") return route.name === "maker";
+    if (key === "explore") return route.name === "explore" || route.name === "pack";
+    return route.name === key;
+  };
 
   return (
     <div dir={dir} className="min-h-screen">
@@ -179,10 +211,11 @@ function Shell() {
           )}
           {route.name === "gallery" && <GalleryPage />}
           {route.name === "pack" && <PackDetailPage key={route.packId} packId={route.packId} />}
+          {route.name === "creator" && <CreatorPage key={route.userId} userId={route.userId} />}
           {route.name === "upload" && <UploadPage />}
           {route.name === "maker" && <MakerPage key={route.sound ? "sound" : "pack"} />}
           {route.name === "categories" && <CategoriesPage />}
-          {route.name === "profile" && <ProfilePage />}
+          {route.name === "profile" && <ProfilePage initialTab={route.tab ?? "mine"} />}
           {route.name === "admin" && <AdminPage />}
           {route.name === "notFound" && <NotFoundView />}
         </Suspense>
@@ -201,11 +234,18 @@ function Shell() {
                 e.preventDefault();
                 go(item.route);
               }}
+              aria-label={item.label}
               className={`flex flex-col items-center gap-0.5 py-2 text-[11px] font-bold ${
                 isActive(item.key) ? "text-[#25D366]" : "text-[var(--dim)]"
               }`}
             >
-              {item.icon}
+              {item.center ? (
+                <span className="-mt-6 flex h-12 w-12 items-center justify-center rounded-full bg-[#25D366] text-[#04150a] shadow-lg shadow-[#25D366]/40">
+                  {item.icon}
+                </span>
+              ) : (
+                item.icon
+              )}
               {item.label}
             </a>
           ))}

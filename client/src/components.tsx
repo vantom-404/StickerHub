@@ -1,17 +1,19 @@
 // Shared UI: category icons, pack cards, sticker tiles, audio player, skeletons.
 
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 Cat, Download, Flag, Gamepad2, Heart, Laugh, MessageCircle, MoonStar, Music,
-PartyPopper, Pause, Play, Send, Smile, Sparkles, Star, Volume2,
- Mic, StopCircle,} from "lucide-react";
-import { api } from "./api";
+PartyPopper, Pause, Play, Send, Share2, Smile, Sparkles, Star, Volume2,
+ Mic, StopCircle, User, UserPlus,} from "lucide-react";
+import { api, type CreatorItem } from "./api";
 import { FIELDS } from "./fields";
 import {
 IMPORTER_APPS, downloadUrl, fetchFile, isAndroidDevice, isIOSDevice, shareFiles,
 routeUrl, useApp, type Pack, type Route, type Sticker,
 } from "./lib";
+import { NativeAddToWhatsAppButton, ShareStickerButton } from "./components-whatsapp";
+import { packPublicUrl } from "./whatsappValidation";
 
 /** Fallback image for any pack/sticker image whose Storage object is
  *  missing (C-2): a broken remote image never renders a broken-image icon. */
@@ -261,6 +263,19 @@ export const PackCard = memo(function PackCard({ pack }: { pack: Pack }) {
       >
         <Heart size={16} fill={pack.isFavorite ? "currentColor" : "none"} />
       </button>
+      {/* Copy the public pack URL (same link the pack page's share card
+          shows) — usable wherever packs are listed. */}
+      <button
+        type="button"
+        aria-label={t.waCopyPackLink}
+        title={t.waCopyPackLink}
+        className="absolute start-[3.25rem] top-2 flex h-9 w-9 items-center justify-center rounded-full bg-black/50 text-white backdrop-blur transition hover:bg-black/70"
+        onClick={() => {
+          void navigator.clipboard?.writeText(packPublicUrl(pack.id)).then(() => toast(t.linkCopied)).catch(() => undefined);
+        }}
+      >
+        <Share2 size={16} />
+      </button>
     </div>
   );
 });
@@ -470,6 +485,17 @@ export function StickerLightbox({ sticker, onClose }: { sticker: Sticker; onClos
           </button>
           <ReportButton stickerId={sticker.id} />
         </div>
+        {/* Native add (this sticker's pack, via the companion app) + honest
+            single-sticker share. The note covers both: sharing sends the
+            WebP as an image in a chat, it never adds a sticker to the
+            recipient's sticker collection. */}
+        <div className="mt-3 flex flex-col gap-2">
+          <NativeAddToWhatsAppButton packId={sticker.packId} compact />
+          <div className="flex justify-center">
+            <ShareStickerButton sticker={sticker} onShared={() => dlWaMut.mutate()} />
+          </div>
+          <p className="text-center text-[11px] leading-relaxed text-[var(--dim)]">{t.shareAsImageNote}</p>
+        </div>
         <button
           type="button"
           className="mt-3 w-full rounded-xl py-2 text-sm font-bold text-[var(--dim)]"
@@ -539,6 +565,111 @@ export function ReportButton({ packId, stickerId }: { packId?: number; stickerId
         </div>
       )}
     </>
+  );
+}
+
+/* --------------------------- follow creators (v34) --------------------------- */
+
+/** Follow button for a creator. Reads the creator's live follow state
+ *  (getCreator) unless the caller already knows it (list rows pass
+ *  initialFollowing / initialFollowerCount so a 60-row list costs no
+ *  extra calls). Signed-out visitors see the button and get the sign-in
+ *  prompt (profile page) on click — same pattern as save-to-pack in
+ *  3.1. Renders nothing for the creator themselves (no self-follow).
+ *  The follower count shown is the real Worker count, never invented. */
+export function FollowButton({
+  userId,
+  initialFollowing,
+  initialFollowerCount,
+}: {
+  userId: string;
+  initialFollowing?: boolean;
+  initialFollowerCount?: number;
+}) {
+  const { t, user, go, toast } = useApp();
+  const queryClient = useQueryClient();
+  const creatorQ = useQuery({
+    queryKey: ["creator", userId],
+    queryFn: () => api.getCreator({ userId }),
+    retry: false,
+    enabled: initialFollowing === undefined,
+  });
+  // Local state holds this button's own toggle result (authoritative —
+  // it comes from the toggleFollow response) until a refetch replaces it.
+  const [local, setLocal] = useState<{ following: boolean; count: number } | null>(null);
+  const followMut = useMutation({
+    mutationFn: async () => api.toggleFollow({ userId }),
+    onSuccess: (res) => {
+      setLocal({ following: res.following, count: res.followerCount });
+      queryClient.invalidateQueries({ queryKey: ["creator", userId] });
+      queryClient.invalidateQueries({ queryKey: ["following"] });
+      queryClient.invalidateQueries({ queryKey: ["profile-stats"] });
+    },
+    onError: (e) => toast((e as Error).message, "err"),
+  });
+  if (user?.id === userId) return null;
+  const following =
+    local?.following ?? creatorQ.data?.creator.isFollowing ?? initialFollowing ?? false;
+  const count = local?.count ?? creatorQ.data?.creator.followerCount ?? initialFollowerCount;
+  const onClick = () => {
+    if (!user) {
+      toast(t.followNeedLogin, "err");
+      go({ name: "profile" });
+      return;
+    }
+    followMut.mutate();
+  };
+  return (
+    <span className="inline-flex items-center gap-2">
+      <button
+        type="button"
+        className={`flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-bold ${following ? "glass-soft" : "btn-primary"}`}
+        disabled={followMut.isPending}
+        onClick={onClick}
+      >
+        <UserPlus size={15} /> {following ? t.following : t.follow}
+      </button>
+      {count !== undefined && (
+        <span className="text-xs font-bold text-[var(--dim)]">
+          {count} {t.followersCount}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** One row in a followers/following list — avatar, name, @username,
+ *  pack + follower counts, and a Follow button. The name navigates to
+ *  the creator's profile. */
+export function CreatorRow({ creator }: { creator: CreatorItem }) {
+  const { t, go } = useApp();
+  return (
+    <div className="glass-soft flex flex-wrap items-center gap-3 rounded-2xl px-3.5 py-2.5">
+      <button
+        type="button"
+        className="flex min-w-0 flex-1 items-center gap-3 text-start"
+        onClick={() => go({ name: "creator", userId: creator.id })}
+      >
+        {creator.avatarUrl ? (
+          <img src={creator.avatarUrl} alt="" className="h-10 w-10 shrink-0 rounded-full border border-[#8EB69B]/50 object-cover" />
+        ) : (
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#35577D] to-[#25D366] font-black text-white">
+            {creator.displayName ? creator.displayName.slice(0, 1) : <User size={18} />}
+          </span>
+        )}
+        <span className="min-w-0">
+          <span className="block truncate text-sm font-bold">{creator.displayName}</span>
+          <span className="block truncate text-xs text-[var(--dim)]">
+            @{creator.username} · {creator.packCount} {t.packsCount} · {creator.followerCount} {t.followersCount}
+          </span>
+        </span>
+      </button>
+      <FollowButton
+        userId={creator.id}
+        initialFollowing={creator.isFollowing}
+        initialFollowerCount={creator.followerCount}
+      />
+    </div>
   );
 }
 

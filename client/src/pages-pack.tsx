@@ -1,24 +1,30 @@
 // Pack detail page (share / ZIP export / WhatsApp / owner management).
 // The Upload page lives in pages-upload.tsx so it lazy-loads (v22, H-7).
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 Download, Heart, Info, Link2, MessageCircle, Send, Share2, Star,
 Trash2,
 } from "lucide-react";
-import { api } from "./api";
+import { api, type PackSummary } from "./api";
 import {
 buildPackZip, downloadBlob, downloadUrl, fetchFile, fileToB64,
 routeUrl, shareFiles, useApp, whatsAppShareUrl, type Sticker,
 } from "./lib";
-import { AudioPlayer, EmptyState, ImporterApps, NotFoundView, ReportButton, SafeImg, SkeletonGrid, StickerLightbox } from "./components";
+import { AudioPlayer, EmptyState, FollowButton, ImporterApps, NotFoundView, PackCard, ReportButton, SafeImg, SkeletonGrid, StickerLightbox } from "./components";
+import { NativeAddToWhatsAppButton, PackShareCard, ShareStickerButton, WhatsAppReadyBadge } from "./components-whatsapp";
+import { clearMetaOverride, packMeta, packNotFoundMeta, setMetaOverride } from "./seo";
 
 
 /* -------------------------------- pack detail ------------------------------- */
 
 export function PackDetailPage({ packId }: { packId: number }) {
-  const { t, go, toast, confirm, lang } = useApp();
+  const { t, go, toast, confirm, lang, route } = useApp();
+  // Arrived via the companion app's App Link (?addToWhatsApp=1): the browser
+  // loaded this URL, so the app did not intercept it — the native button
+  // opens in its honest "couldn't open the app" state.
+  const arrivedViaAppLink = route.name === "pack" && route.addToWhatsApp === true;
   const queryClient = useQueryClient();
   const [lightbox, setLightbox] = useState<Sticker | null>(null);
   const [showSteps, setShowSteps] = useState(false);
@@ -29,6 +35,55 @@ export function PackDetailPage({ packId }: { packId: number }) {
   const pack = packQ.data?.pack;
   const stickers = packQ.data?.stickers ?? [];
   const isOwner = packQ.data?.isOwner ?? false;
+
+  // Phase 2.3: similar packs — same category first, then top-downloaded
+  // fill, current pack excluded, real listPacks results only. No new
+  // Worker action: listPacks already supports categoryId + sort.
+  // 4 slots = one row of the homepage pack-card grid.
+  const SIMILAR_SLOTS = 4;
+  const sameCatQ = useQuery({
+    queryKey: ["similarPacks", packId, "cat", pack?.categoryId ?? null],
+    queryFn: () => api.listPacks({ categoryId: pack!.categoryId, sort: "newest", limit: 8 }),
+    enabled: !!pack && pack.categoryId != null,
+  });
+  const popularQ = useQuery({
+    queryKey: ["similarPacks", packId, "popular"],
+    queryFn: () => api.listPacks({ sort: "popular", limit: 8 }),
+    enabled: !!pack,
+  });
+  const similarPacks = useMemo(() => {
+    const seen = new Set<number>([packId]);
+    const out: PackSummary[] = [];
+    for (const p of sameCatQ.data?.packs ?? []) {
+      if (!seen.has(p.id)) { seen.add(p.id); out.push(p); }
+    }
+    if (out.length < SIMILAR_SLOTS) {
+      for (const p of popularQ.data?.packs ?? []) {
+        if (out.length >= SIMILAR_SLOTS) break;
+        if (!seen.has(p.id)) { seen.add(p.id); out.push(p); }
+      }
+    }
+    return out;
+  }, [sameCatQ.data, popularQ.data, packId]);
+  // A disabled TanStack query stays isPending forever (status 'pending',
+  // fetchStatus 'idle'), so the same-category query must not count toward
+  // loading when this pack has no category — otherwise the skeleton
+  // would never clear (pack 24 has categoryId null; caught by probe).
+  const similarLoading =
+    (pack?.categoryId != null ? sameCatQ.isPending : false) || popularQ.isPending;
+
+  // Phase 2.2: per-pack SEO metadata — neutral loading title until the
+  // pack arrives, real pack title/description once loaded, 404 metadata
+  // when the pack does not exist (the Worker already serves 404 +
+  // noindex for direct loads; this mirrors it for SPA navigation).
+  // The override is cleared on unmount so navigating away restores the
+  // base route metadata.
+  useEffect(() => {
+    if (pack) setMetaOverride(packMeta(pack, t));
+    else if (packQ.isError) setMetaOverride(packNotFoundMeta(t));
+    else setMetaOverride({ title: t.seoPackLoadingTitle, description: t.seoHomeDesc });
+    return () => clearMetaOverride();
+  }, [pack, packQ.isError, packQ.isPending, t]);
 
   const favMut = useMutation({
     mutationFn: async () => api.toggleFavorite({ packId, stickerId: null }),
@@ -108,12 +163,15 @@ export function PackDetailPage({ packId }: { packId: number }) {
     : "";
 
   /**
-   * Real "Add to WhatsApp" route: build the pack ZIP and hand the actual
-   * file to the system share sheet, where the user picks a sticker importer
-   * app (the only platform-supported way in). Without file sharing, fall
-   * back to downloading the ZIP and opening the step-by-step panel.
+   * Importer-app route (the pre-existing "Add to WhatsApp" flow, now
+   * labelled honestly): build the pack ZIP and hand the actual file to the
+   * system share sheet, where the user picks a sticker importer app (the
+   * only platform-supported way in without the companion app). Without
+   * file sharing, fall back to downloading the ZIP and opening the
+   * step-by-step panel. The native companion-app route lives in
+   * NativeAddToWhatsAppButton next to this button.
    */
-  const addToWhatsApp = async () => {
+  const addViaImporterApp = async () => {
     if (!pack || adding) return;
     setAdding(true);
     toast(t.sharePackPreparing);
@@ -204,21 +262,42 @@ export function PackDetailPage({ packId }: { packId: number }) {
               )}
             </div>
             {pack.description && <p className="mt-2 text-sm leading-relaxed text-[#CBD5E1]">{pack.description}</p>}
-            <p className="mt-2 text-sm font-bold text-[var(--dim)]">
-              {t.by} {pack.ownerName} <span className="text-[#8EB69B]">@{pack.ownerUsername}</span> · {pack.stickerCount} {t.stickersCount}
-            </p>
+            {/* v34 (Phase 4.1): the creator's name links to their profile,
+                with a Follow button next to it (hidden for the owner). */}
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+              <p className="text-sm font-bold text-[var(--dim)]">
+                {t.by}{" "}
+                <button
+                  type="button"
+                  className="text-[var(--text)] underline decoration-[#25D366]/50 underline-offset-2"
+                  onClick={() => go({ name: "creator", userId: pack.ownerId })}
+                >
+                  {pack.ownerName} <span className="text-[#8EB69B]">@{pack.ownerUsername}</span>
+                </button>
+                {" · "}
+                {pack.stickerCount} {t.stickersCount}
+              </p>
+              <FollowButton userId={pack.ownerId} />
+            </div>
             <div className="mt-3 flex gap-4 text-sm font-bold text-[var(--dim)]">
               <span className="flex items-center gap-1.5"><Download size={15} /> {pack.downloadCount} {t.downloads}</span>
               <span className="flex items-center gap-1.5"><Heart size={15} /> {pack.likeCount} {t.likes}</span>
             </div>
+            <WhatsAppReadyBadge pack={pack} stickers={stickers} />
             <div className="mt-5 flex flex-wrap gap-2">
+              <NativeAddToWhatsAppButton
+                packId={pack.id}
+                stickerCount={pack.stickerCount}
+                initialArrived={arrivedViaAppLink}
+                onUseImporter={() => void addViaImporterApp()}
+              />
               <button
                 type="button"
-                className="btn-primary flex items-center gap-2 rounded-full px-5 py-2.5 text-sm"
+                className="glass-soft flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-bold"
                 disabled={adding}
-                onClick={() => void addToWhatsApp()}
+                onClick={() => void addViaImporterApp()}
               >
-                <Send size={16} /> {adding ? t.processing : t.addToWhatsApp}
+                <Send size={16} /> {adding ? t.processing : t.addViaImporterApp}
               </button>
               <a
                 href={whatsAppShareUrl(shareText)}
@@ -284,6 +363,8 @@ export function PackDetailPage({ packId }: { packId: number }) {
         </div>
       </div>
 
+      <PackShareCard pack={pack} />
+
       <h2 className="mb-3 mt-8 text-xl font-black">{t.packContents}</h2>
       {stickers.length === 0 ? (
         <EmptyState text={t.emptyStickers} />
@@ -300,15 +381,18 @@ export function PackDetailPage({ packId }: { packId: number }) {
               <div className="px-2 py-1.5">
                 <div className="flex items-center justify-between gap-1">
                   <p className="line-clamp-1 text-xs font-bold">{s.name}</p>
-                  <button
-                    type="button"
-                    aria-label={t.sendToWhatsApp}
-                    title={t.sendToWhatsApp}
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#25D366]/20 text-[#25D366]"
-                    onClick={() => void sendSticker(s)}
-                  >
-                    <Send size={12} />
-                  </button>
+                  <span className="flex shrink-0 items-center gap-1">
+                    <ShareStickerButton sticker={s} variant="icon" onShared={() => dlStickerMut.mutate(s.id)} />
+                    <button
+                      type="button"
+                      aria-label={t.sendToWhatsApp}
+                      title={t.sendToWhatsApp}
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#25D366]/20 text-[#25D366]"
+                      onClick={() => void sendSticker(s)}
+                    >
+                      <Send size={12} />
+                    </button>
+                  </span>
                 </div>
                 {s.audio && <div className="mt-1.5"><AudioPlayer url={s.audio.url} durationSec={s.audio.durationSec} /></div>}
                 {isOwner && (
@@ -351,6 +435,20 @@ export function PackDetailPage({ packId }: { packId: number }) {
         </div>
       )}
       {pack.hasAudio && <p className="mt-4 text-center text-xs text-[var(--dim)]">{t.audioNote}</p>}
+      {stickers.length > 0 && <p className="mt-2 text-center text-[11px] leading-relaxed text-[var(--dim)]">{t.shareAsImageNote}</p>}
+
+      {/* Phase 2.3: similar packs — same category first, top-downloaded
+          fill; honest loading/empty states, never invented packs. */}
+      <h2 className="mb-3 mt-8 text-xl font-black">{t.similarPacksTitle}</h2>
+      {similarLoading ? (
+        <SkeletonGrid count={4} />
+      ) : similarPacks.length === 0 ? (
+        <EmptyState text={t.similarPacksEmpty} />
+      ) : (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+          {similarPacks.map((p) => <PackCard key={p.id} pack={p} />)}
+        </div>
+      )}
       {lightbox && <StickerLightbox sticker={lightbox} onClose={() => setLightbox(null)} />}
     </div>
   );

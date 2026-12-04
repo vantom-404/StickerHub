@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- StickerHub site identity, dark variant — the app's home theme.
+     Same names as values/colors.xml; the system picks this set at night.
+     Background #0B1020, surface #151C2F, primary #25D366, text #F8FAFC. -->
+<resources>
+    <color name="sticker_primary">#25D366</color>
+    <color name="sticker_on_primary">#0B1020</color>
+    <color name="sticker_primary_variant">#1DA851</color>
+
+    <color name="sticker_secondary">#25D366</color>
+    <color name="sticker_secondary_container">#0F2E1D</color>
+    <color name="sticker_on_secondary_container">#4ADE80</color>
+
+    <color name="sticker_green">#25D366</color>
+    <color name="sticker_green_dark">#1DA851</color>
+
+    <!-- Site accent token (website palette); kept for completeness,
+         not used as a UI color — the app's accent is the green above. -->
+    <color name="sticker_accent">#7C5CFC</color>
+
+    <color name="sticker_background">#0B1020</color>
+    <color name="sticker_surface">#151C2F</color>
+    <color name="sticker_surface_variant">#1E293B</color>
+    <color name="sticker_text">#F8FAFC</color>
+    <color name="sticker_text_secondary">#94A3B8</color>
+    <color name="sticker_stroke">#26344D</color>
+
+    <color name="sticker_error">#F87171</color>
+    <color name="sticker_error_bg">#2A1518</color>
+    <color name="sticker_ok_bg">#0F2E1D</color>
+    <color name="sticker_ok_text">#4ADE80</color>
+</resources>

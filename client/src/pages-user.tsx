@@ -15,7 +15,7 @@ import {
   stripRecoveryMarkerFromUrl, updateCloudPackStatus, uploadCloudAvatar, uploadCloudSticker, useCloud,
   type CloudPack, type CloudProfile,
 } from "./supabase";
-import { EmptyState, PackCard, SkeletonGrid, StickerLightbox, StickerTile } from "./components";
+import { EmptyState, CreatorRow, PackCard, SkeletonGrid, StickerLightbox, StickerTile } from "./components";
 
 
 /* Password field with a show/hide eye button (v20). The button toggles the
@@ -390,7 +390,7 @@ function SupabaseCard() {
                     <button type="button" className="glass-soft rounded-full px-3 py-1.5 text-xs font-bold" disabled={busy}
                       onClick={async () => {
                         try {
-                          // "Publish" is now "submit for review": the direct
+                          // "Publish" is now "submit for review": the Worker
                           // path can only set pending (v18/F3); unpublish
                           // (published → draft) is unchanged.
                           const next = p.status === "published" ? "draft" : "pending";
@@ -425,11 +425,16 @@ function SupabaseCard() {
   );
 }
 
-export function ProfilePage() {
+export function ProfilePage({ initialTab = "mine" }: { initialTab?: "mine" | "favorites" | "following" }) {
   const { t, user, go, toast } = useApp();
   const { client: sbClient, user: cloudUser } = useCloud();
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<"mine" | "favorites">("mine");
+  const [tab, setTab] = useState<"mine" | "favorites" | "following">(initialTab);
+  // 2.1: follow the route's tab param (e.g. the bottom-nav Favorites item
+  // opens /profile?tab=favorites) when it changes.
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
   const [editing, setEditing] = useState(false);
   const [displayName, setDisplayName] = useState(user?.displayName ?? "");
   const [username, setUsername] = useState(user?.username ?? "");
@@ -455,6 +460,9 @@ export function ProfilePage() {
   const mineQ = useQuery({ queryKey: ["packs-mine"], queryFn: () => api.listPacks({ query: "", type: "all", sort: "newest", categoryId: null, scope: "mine", limit: 40 }), enabled: !!user });
   const favPacksQ = useQuery({ queryKey: ["packs-fav"], queryFn: () => api.listPacks({ query: "", type: "all", sort: "newest", categoryId: null, scope: "favorites", limit: 40 }), enabled: !!user && tab === "favorites" });
   const favStickersQ = useQuery({ queryKey: ["stickers-fav"], queryFn: () => api.listStickers({ query: "", type: "all", sort: "newest", scope: "favorites", limit: 48 }), enabled: !!user && tab === "favorites" });
+  // v34 (Phase 4.1): the creators the user follows — real Worker list,
+  // auth-gated like the other profile queries (never fires logged out).
+  const followingQ = useQuery({ queryKey: ["following", user?.id ?? null], queryFn: () => api.listFollowing({ userId: user!.id }), enabled: !!user && tab === "following" });
 
   const saveMut = useMutation({
     mutationFn: async () => {
@@ -517,6 +525,8 @@ export function ProfilePage() {
             {statsQ.data && (
               <div className="mt-3 flex flex-wrap justify-center gap-2 sm:justify-start">
                 <span className="glass-soft rounded-full px-3 py-1 text-xs font-bold">{statsQ.data.myPacks} {t.packsCount} · {statsQ.data.publishedPacks} {t.statusPublished}</span>
+                {/* v34 (Phase 4.1): how many creators the user follows. */}
+                <span className="glass-soft rounded-full px-3 py-1 text-xs font-bold">{statsQ.data.following} {t.profileStatsFollowing}</span>
                 <span className="glass-soft flex items-center gap-1 rounded-full px-3 py-1 text-xs font-bold"><Download size={12} /> {statsQ.data.totalDownloads} — {t.profileStatsDownloads}</span>
                 <span className="glass-soft flex items-center gap-1 rounded-full px-3 py-1 text-xs font-bold"><Heart size={12} /> {statsQ.data.totalLikes} — {t.profileStatsLikes}</span>
               </div>
@@ -576,9 +586,11 @@ export function ProfilePage() {
 
       <SupabaseCard />
 
-      <div className="glass-soft mt-6 inline-flex rounded-full p-1">
+      <div className="glass-soft mt-6 inline-flex flex-wrap rounded-full p-1">
         <button type="button" className={`rounded-full px-5 py-2 text-sm font-bold ${tab === "mine" ? "btn-primary" : ""}`} onClick={() => setTab("mine")}>{t.myPacks}</button>
         <button type="button" className={`rounded-full px-5 py-2 text-sm font-bold ${tab === "favorites" ? "btn-primary" : ""}`} onClick={() => setTab("favorites")}>{t.myFavorites}</button>
+        {/* v34 (Phase 4.1): the creators the user follows. */}
+        <button type="button" className={`rounded-full px-5 py-2 text-sm font-bold ${tab === "following" ? "btn-primary" : ""}`} onClick={() => setTab("following")}>{t.followingTab}</button>
       </div>
 
       <div className="mt-5">
@@ -631,6 +643,32 @@ export function ProfilePage() {
             {favPacksQ.data && favStickersQ.data && favPacksQ.data.packs.length === 0 && favStickersQ.data.stickers.length === 0 && (
               <EmptyState text={t.emptyStickers} />
             )}
+          </>
+        )}
+        {/* v34 (Phase 4.1): following list — real Worker rows. Logged out,
+            the query never runs (disabled), so show the sign-in message
+            like the "my packs" tab (M-22 pattern). */}
+        {tab === "following" && (
+          <>
+            {!user && (
+              <div className="glass-soft flex flex-col items-center gap-3 rounded-3xl px-6 py-10 text-center">
+                <p className="text-sm font-bold text-[var(--dim)]">{t.signInToSeePacks}</p>
+                <button
+                  type="button"
+                  className="btn-primary rounded-full px-5 py-2.5 text-sm"
+                  onClick={() => document.getElementById("auth-card")?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                >
+                  {t.cloudSignIn}
+                </button>
+              </div>
+            )}
+            {user && followingQ.isPending && <SkeletonGrid count={4} />}
+            {followingQ.data && followingQ.data.users.length === 0 && (
+              <EmptyState text={t.followingEmpty} />
+            )}
+            <div className="space-y-2">
+              {(followingQ.data?.users ?? []).map((u) => <CreatorRow key={u.id} creator={u} />)}
+            </div>
           </>
         )}
       </div>

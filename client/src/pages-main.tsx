@@ -2,10 +2,11 @@
 
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Cloud, Download, Heart, Search, Sparkles, TrendingUp, Users, Volume2, Wand2 } from "lucide-react";
+import { AudioWaveform, Cloud, Compass, Download, Film, Heart, Image, Search, Smartphone, Sparkles, TrendingUp, Users, Volume2, Wand2 } from "lucide-react";
 import { api } from "./api";
 import { FIELDS } from "./fields";
-import { safeExternalUrl, useApp, type Sticker } from "./lib";
+import { COMPANION_APK_URL } from "./whatsappValidation";
+import { safeExternalUrl, useApp, type Route, type Sticker } from "./lib";
 import {
   fetchCloudStickers, fetchPublicCloudPacks, toggleCloudFavorite, useCloud,
 } from "./supabase";
@@ -160,8 +161,9 @@ export function HomePage() {
 
   return (
     <div className="fade-up">
-      {/* Hero */}
-      <section className="relative overflow-hidden rounded-[2rem] px-5 py-8 md:grid md:grid-cols-[1.15fr_1fr] md:items-center md:gap-8 md:px-10 md:py-12" style={{ background: "linear-gradient(135deg, rgba(53,87,125,0.32), rgba(21,28,47,0.6) 55%, rgba(37,211,102,0.16))" }}>
+      {/* Hero — 2.1: re-toned to the concept's dark-green hero card; the
+          live headline, search, CTAs, stats and preview column are unchanged. */}
+      <section className="relative overflow-hidden rounded-[2rem] px-5 py-8 md:grid md:grid-cols-[1.15fr_1fr] md:items-center md:gap-8 md:px-10 md:py-12" style={{ background: "linear-gradient(135deg, #0E3B2C 0%, #0B2B22 55%, #0B1020 100%)" }}>
         <div className="relative z-10 max-w-xl">
           <span className="glass-soft inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold text-[#25D366]">
             <Sparkles size={13} /> StickerHub
@@ -253,6 +255,48 @@ export function HomePage() {
       {/* Short SEO copy block (M-1). */}
       <p className="mt-5 text-center text-sm leading-relaxed text-[var(--dim)]">{t.seoIntro}</p>
 
+      {/* 2.1: concept action cards — "What will you do today?" All four
+          link to existing flows. 3.2: "Video to Sticker" now opens the
+          Maker's video frame picker (pick a frame → sticker); the
+          "Sound" card still opens SoundMaker. */}
+      <section aria-label={t.homeActionsTitle}>
+        <SectionTitle title={t.homeActionsTitle} />
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {([
+            { icon: <Image size={26} />, title: t.actionPhotoTitle, hint: t.actionPhotoHint, route: { name: "maker" } },
+            { icon: <Film size={26} />, title: t.actionVideoTitle, hint: t.actionVideoHint, route: { name: "maker", video: true } },
+            { icon: <AudioWaveform size={26} />, title: t.actionSoundTitle, hint: t.actionSoundHint, route: { name: "maker", sound: true } },
+            { icon: <Compass size={26} />, title: t.actionDiscoverTitle, hint: t.actionDiscoverHint, route: { name: "explore" } },
+          ] as Array<{ icon: React.ReactNode; title: string; hint: string; route: Route }>).map((a) => (
+            <button key={a.title} type="button" onClick={() => go(a.route)} className="glass card-hover rounded-3xl p-5 text-center">
+              <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#25D366]/15 text-[#25D366]">{a.icon}</span>
+              <span className="mt-3 block text-base font-extrabold">{a.title}</span>
+              <span className="mt-0.5 block text-xs font-bold text-[var(--dim)]">{a.hint}</span>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {/* 2.4: App download block — APK-direct (no Play listing yet).
+          Placed right after the action cards so the app is discoverable
+          from the homepage, not only inside the native-add panel. The
+          APK is served as a Worker asset (/downloads/); the link is a
+          plain anchor so the browser downloads the file. Copy is honest:
+          direct APK, Play Protect "install anyway" note, no Play claim. */}
+      <section aria-label={t.appDownloadTitle} className="relative mt-8 flex flex-col gap-4 overflow-hidden rounded-[2rem] p-5 md:flex-row md:items-center md:gap-6 md:p-7" style={{ background: "linear-gradient(135deg, #0E3B2C 0%, #0B2B22 55%, #0B1020 100%)" }}>
+        <img src="/icons/icon-192x192.png" alt="StickerHub" width={192} height={192} className="h-20 w-20 shrink-0 rounded-3xl border border-white/20" />
+        <div className="min-w-0 flex-1">
+          <h2 className="flex items-center gap-2 text-xl font-black md:text-2xl"><Smartphone size={21} className="shrink-0 text-[#25D366]" />{t.appDownloadTitle}</h2>
+          <p className="mt-1.5 text-sm leading-relaxed text-[#CBD5E1]">{t.appDownloadSubtitle}</p>
+          <p className="mt-1.5 text-xs font-bold text-[#25D366]">{t.appDownloadMeta}</p>
+          <p className="mt-1 text-xs leading-relaxed text-[#CBD5E1]">{t.appDownloadWhatsNew}</p>
+          <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">{t.appDownloadNote}</p>
+        </div>
+        <a href={COMPANION_APK_URL} download="stickerhub-v1.5.0.apk" className="btn-accent flex shrink-0 items-center justify-center gap-2 rounded-full px-6 py-3 text-sm">
+          <Download size={16} /> {t.appDownloadButton}
+        </a>
+      </section>
+
       {/* Categories */}
       <SectionTitle title={t.categoriesTitle} action={
         <button type="button" className="text-sm font-bold text-[#25D366]" onClick={() => go({ name: "categories" })}>{t.seeAll}</button>
@@ -275,6 +319,16 @@ export function HomePage() {
       {home.isError && <div className="mt-8"><EmptyState text={t.errorGeneric} /></div>}
       {data && (
         <>
+          {/* 2.1: Most Popular first, right after the action cards — the
+              concept's "الأكثر شعبية" row, fed by the real getHome data. */}
+          {data.topDownloaded.length > 0 && (
+            <>
+              <SectionTitle title={<span className="flex items-center gap-2"><TrendingUp size={19} className="text-[#25D366]" />{t.topDownloadedTitle}</span>} />
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+                {data.topDownloaded.map((p) => <PackCard key={p.id} pack={p} />)}
+              </div>
+            </>
+          )}
           {data.featured.length > 0 && (
             <>
               <SectionTitle title={t.featuredTitle} />
@@ -307,14 +361,6 @@ export function HomePage() {
               } />
               <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4 lg:grid-cols-6">
                 {data.recentStickers.map((s) => <StickerTile key={s.id} sticker={s} onOpen={setLightbox} />)}
-              </div>
-            </>
-          )}
-          {data.topDownloaded.length > 0 && (
-            <>
-              <SectionTitle title={<span className="flex items-center gap-2"><TrendingUp size={19} className="text-[#25D366]" />{t.topDownloadedTitle}</span>} />
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-                {data.topDownloaded.map((p) => <PackCard key={p.id} pack={p} />)}
               </div>
             </>
           )}

@@ -418,34 +418,39 @@ export async function createCloudPack(args: {
   ownerId: string;
   name: string;
   description: string;
-  // Direct (client-side) path may only create "draft" or "pending" — never
-  // "published": self-publishing is closed (v18/F3); publishing happens
-  // through the admin review queue (Worker).
+  // The Worker createPack action only creates "draft" or "pending" —
+  // never "published": self-publishing is closed (v18/F3); publishing
+  // happens through the admin review queue (Worker).
   status: "draft" | "pending";
 }): Promise<number> {
-  const sb = await getSupabase();
-  if (!sb) throw new Error("Cloud storage is not configured");
-  const { data, error } = await sb
-    .from("sticker_packs")
-    .insert({ owner_id: args.ownerId, name: args.name, description: args.description, status: args.status })
-    .select("id")
-    .single();
-  if (error) throw new Error(error.message);
-  return data.id as number;
+  // v30 (Phase 3.3, H-10 residual): pack rows are created through the
+  // Worker createPack action. The old direct-REST insert bypassed Worker
+  // validation (category existence, name/description limits). ownerId
+  // stays in the signature for existing callers; the Worker derives the
+  // owner from the session token. status maps onto the action's publish
+  // flag: "pending" = submit for review, "draft" = draft.
+  void args.ownerId;
+  const res = await callWorkerAction<{ packId: number }>("createPack", {
+    name: args.name,
+    description: args.description,
+    categoryId: null,
+    publish: args.status === "pending" ? "publish" : "draft",
+  });
+  return res.packId;
 }
 
 export async function updateCloudPackStatus(packId: number, status: "draft" | "pending"): Promise<void> {
-  const sb = await getSupabase();
-  if (!sb) throw new Error("Cloud storage is not configured");
-  const { error } = await sb.from("sticker_packs").update({ status }).eq("id", packId);
-  if (error) throw new Error(error.message);
+  // v30 (Phase 3.3, H-10 residual): status changes go through the Worker
+  // updatePack action. Ownership is checked server-side (requirePackEdit);
+  // self-publish stays closed — the action 403s "published" for
+  // non-admins, and this helper's type only allows draft/pending anyway.
+  await callWorkerAction<{ ok: true }>("updatePack", { packId, status });
 }
 
 export async function deleteCloudPack(packId: number): Promise<void> {
-  const sb = await getSupabase();
-  if (!sb) throw new Error("Cloud storage is not configured");
-  const { error } = await sb.from("sticker_packs").delete().eq("id", packId);
-  if (error) throw new Error(error.message);
+  // v30 (Phase 3.3, H-10 residual): deletes go through the Worker
+  // deletePack action. Ownership is checked server-side (requirePackEdit).
+  await callWorkerAction<{ ok: true }>("deletePack", { packId });
 }
 
 /* ------------------------- Worker action transport ------------------------ */
@@ -585,22 +590,17 @@ export async function uploadCloudAvatar(args: { userId: string; file: File }): P
 }
 
 export async function toggleCloudFavorite(args: { userId: string; packId: number }): Promise<boolean> {
-  const sb = await getSupabase();
-  if (!sb) throw new Error("Cloud storage is not configured");
-  const existing = await sb
-    .from("favorites")
-    .select("id")
-    .eq("user_id", args.userId)
-    .eq("pack_id", args.packId)
-    .maybeSingle();
-  if (existing.data) {
-    const { error } = await sb.from("favorites").delete().eq("id", existing.data.id as number);
-    if (error) throw new Error(error.message);
-    return false;
-  }
-  const { error } = await sb.from("favorites").insert({ user_id: args.userId, pack_id: args.packId });
-  if (error) throw new Error(error.message);
-  return true;
+  // v30 (Phase 3.3, H-10 residual + A-M4): favorites go through the
+  // Worker toggleFavorite action, which runs the M-11 existence +
+  // visibility gate — the old direct-REST insert could favorite a
+  // nonexistent or draft pack. userId stays in the signature for
+  // existing callers; the Worker derives the user from the session token.
+  void args.userId;
+  const res = await callWorkerAction<{ isFavorite: boolean }>("toggleFavorite", {
+    packId: args.packId,
+    stickerId: null,
+  });
+  return res.isFavorite;
 }
 
 /* ------------------------------- pack sync --------------------------------- */

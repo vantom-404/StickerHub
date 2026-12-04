@@ -61,7 +61,25 @@ export function AdminPage() {
 
   const reviewMut = useMutation({
     mutationFn: async (args: { packId: number; action: "publish" | "reject" | "feature" | "unfeature" }) => api.adminReviewPack(args),
-    onSuccess: () => { queryClient.invalidateQueries(); toast(t.saved); },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries();
+      toast(t.saved);
+      // Publish-time WhatsApp warnings (warn only — the publish already
+      // succeeded): name the failing rules so the admin can fix the pack.
+      const warnings = data?.whatsappWarnings ?? [];
+      if (warnings.length > 0) {
+        const labels: Record<string, string> = {
+          count: t.waRuleCount,
+          dimensions: t.waRuleDimensions,
+          staticSize: t.waRuleStaticSize,
+          animatedSize: t.waRuleAnimatedSize,
+          mixed: t.waRuleMixed,
+          emoji: t.waRuleEmoji,
+        };
+        const list = warnings.map((w) => labels[w] ?? w).join("، ");
+        toast(t.waAdminPublishWarn.replace("{list}", list), "err");
+      }
+    },
     onError: (e) => toast((e as Error).message, "err"),
   });
   const deletePackMut = useMutation({

@@ -89,6 +89,9 @@ export const packSummaryShape = z.object({
   downloadCount: z.number(),
   likeCount: z.number(),
   stickerCount: z.number(),
+  // v34 (Phase 4.1): the pack owner's profile id, so the pack page can
+  // link to the creator's profile and render a Follow button for them.
+  ownerId: z.string(),
   ownerName: z.string(),
   ownerUsername: z.string(),
   liked: z.boolean(),
@@ -97,6 +100,22 @@ export const packSummaryShape = z.object({
   hasAnimated: z.boolean(),
   previewUrls: z.array(z.string()),
   createdAt: z.string(),
+});
+
+/** v34 (Phase 4.1): a creator card — public profile fields plus live
+ *  counts. packCount counts PUBLISHED packs only (drafts never leak
+ *  through a public count). isFollowing is relative to the caller
+ *  (false for anonymous visitors and for the creator themselves). */
+export const creatorShape = z.object({
+  id: z.string(),
+  displayName: z.string(),
+  username: z.string(),
+  bio: z.string(),
+  avatarUrl: z.string().nullable(),
+  packCount: z.number(),
+  followerCount: z.number(),
+  followingCount: z.number(),
+  isFollowing: z.boolean(),
 });
 
 export const bootstrapUserShape = z.object({
@@ -289,6 +308,15 @@ export const requestSchemas = {
     maxStickerBytes: z.number().int().min(102400).max(10485760),
     maxAudioBytes: z.number().int().min(102400).max(20971520),
   }),
+  // v34 (Phase 4.1): follow creators. toggleFollow flips the caller's
+  // follow of one creator (idempotent — following twice is still one
+  // row); getCreator returns one creator's public profile + counts +
+  // their published packs; listFollowers / listFollowing return the
+  // public follower / following lists of any creator.
+  toggleFollow: z.object({ userId: z.string().uuid() }),
+  getCreator: z.object({ userId: z.string().uuid() }),
+  listFollowers: z.object({ userId: z.string().uuid() }),
+  listFollowing: z.object({ userId: z.string().uuid() }),
 } as const;
 
 export type ActionName = keyof typeof requestSchemas;
@@ -305,6 +333,7 @@ export const responseSchemas = {
     myPacks: z.number(),
     publishedPacks: z.number(),
     favorites: z.number(),
+    following: z.number(),
     totalDownloads: z.number(),
     totalLikes: z.number(),
   }),
@@ -421,7 +450,12 @@ export const responseSchemas = {
       }),
     ),
   }),
-  adminReviewPack: okResponse,
+  adminReviewPack: z.object({
+    ok: z.literal(true),
+    /** Warn-only WhatsApp compliance flags (rule ids from the client
+     *  validator's vocabulary) — publish is never blocked by these. */
+    whatsappWarnings: z.array(z.string()),
+  }),
   adminResolveReport: okResponse,
   adminSaveCategory: okResponse,
   adminDeleteCategory: okResponse,
@@ -459,4 +493,8 @@ export const responseSchemas = {
     ),
   }),
   adminUpdateSettings: okResponse,
+  toggleFollow: z.object({ following: z.boolean(), followerCount: z.number() }),
+  getCreator: z.object({ creator: creatorShape, packs: z.array(packSummaryShape) }),
+  listFollowers: z.object({ users: z.array(creatorShape) }),
+  listFollowing: z.object({ users: z.array(creatorShape) }),
 } as const;

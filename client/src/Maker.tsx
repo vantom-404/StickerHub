@@ -6,7 +6,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query";
 import {
 ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, ClipboardPaste, Crop, Download, Eraser, Eye,
-ImagePlus, Layers, Redo2, Save, Send, Sparkles, Trash2, Undo2, Volume2, Wand2, X,
+Film, ImagePlus, Layers, Redo2, Save, Send, Sparkles, Trash2, Undo2, Volume2, Wand2, X,
 } from "lucide-react";
 import { CROP_ASPECTS, CropMagnifier, CropOverlay, CropPreviewCanvas, measureContainBox, useCropTool } from "./cropTool";
 import { cropRegionToCanvas } from "./cropMath";
@@ -55,6 +55,10 @@ let layerSeq = 1;
 
 const EMOJIS = ["😂", "❤️", "🔥", "😍", "👏", "😮", "🤣", "🥰", "😎", "💯", "✨", "🎉"];
 
+// 3.2 — video frame picker: same 50 MB video cap as SoundMaker.
+const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
+const VIDEO_ACCEPT = "video/mp4,video/webm,video/quicktime,video/x-m4v,.mp4,.webm,.mov,.m4v";
+
 export function MakerPage() {
   const { t, go, toast, categories, lang, settings, route } = useApp();
   const queryClient = useQueryClient();
@@ -92,11 +96,36 @@ export function MakerPage() {
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const dragIdx = useRef<number | null>(null);
+  // 3.2 — video frame picker: pick a video, scrub to a frame, capture it
+  // as a photo item. The captured frame is a plain PNG file, so it flows
+  // through the exact same steps as any uploaded photo (bg removal,
+  // editor, crop, pack details, export/publish). The picker stays open
+  // after a capture so more frames can be taken from the same video.
+  // Opened automatically when the Maker is reached with ?video=1 (the
+  // homepage "Video to Sticker" card).
+  const videoInputRef = useRef<HTMLInputElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [videoFile, setVideoFile] = useState<File | null>(null);
+  const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  const [videoDuration, setVideoDuration] = useState(0);
+  const [frameTime, setFrameTime] = useState(0);
+  const [framesCaptured, setFramesCaptured] = useState(0);
+  const [framePickerOpen, setFramePickerOpen] = useState(
+    () => route.name === "maker" && !!route.video,
+  );
 
   useEffect(() => { localStorage.setItem("sh-maker-step", String(step)); }, [step]);
   useEffect(() => { localStorage.setItem("sh-maker-name", packName); }, [packName]);
   useEffect(() => { localStorage.setItem("sh-maker-desc", packDesc); }, [packDesc]);
   useEffect(() => { localStorage.setItem("sh-maker-cat", categoryId ? String(categoryId) : ""); }, [categoryId]);
+
+  // Revoke the previous video object URL whenever it changes (or on
+  // unmount) so a picked video never leaks a blob URL.
+  useEffect(() => {
+    return () => {
+      if (videoUrl) URL.revokeObjectURL(videoUrl);
+    };
+  }, [videoUrl]);
 
   const selected = items.find((i) => i.id === selectedId) ?? items[0] ?? null;
 
@@ -172,6 +201,52 @@ export function MakerPage() {
     }
     setItems((prev) => [...prev, ...created]);
     if (created[0] && !selectedId) setSelectedId(created[0].id);
+  };
+
+  // 3.2 — video frame picker helpers.
+  const pickVideoFile = (f: File | undefined | null) => {
+    if (!f) return;
+    const okType = f.type.startsWith("video/") || /\.(mp4|webm|mov|m4v)$/i.test(f.name);
+    if (!okType) { toast(t.fileBadType, "err"); return; }
+    if (f.size > MAX_VIDEO_BYTES) { toast(t.fileTooBig, "err"); return; }
+    if (videoUrl) URL.revokeObjectURL(videoUrl);
+    setVideoFile(f);
+    setVideoUrl(URL.createObjectURL(f));
+    setVideoDuration(0);
+    setFrameTime(0);
+    setFramesCaptured(0);
+    setFramePickerOpen(true);
+  };
+
+  // Capture the current video frame at native resolution as a PNG file
+  // and add it through the same addFiles() path as an uploaded photo,
+  // so bg removal, the editor, crop and pack steps all work unchanged.
+  const captureFrame = async () => {
+    const v = videoRef.current;
+    if (!v || !v.videoWidth || !v.videoHeight || !videoFile) return;
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = v.videoWidth;
+      canvas.height = v.videoHeight;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(v, 0, 0);
+      const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, "image/png"));
+      if (!blob) { toast(t.errorGeneric, "err"); return; }
+      const base = videoFile.name.replace(/\.[^.]+$/, "") || "video-frame";
+      const file = new File([blob], `${base}-frame-${v.currentTime.toFixed(1)}s.png`, { type: "image/png" });
+      await addFiles([file]);
+      setFramesCaptured((n) => n + 1);
+      toast(t.makerVideoFrameAdded);
+    } catch {
+      toast(t.errorGeneric, "err");
+    }
+  };
+
+  const fmtVideoTime = (s: number) => {
+    const m = Math.floor(s / 60);
+    const sec = s % 60;
+    return `${m}:${sec < 10 ? "0" : ""}${sec.toFixed(1)}`;
   };
 
   // Ctrl+V on the upload step: a copied image pastes straight into the
@@ -535,7 +610,16 @@ export function MakerPage() {
           <div
             className="rounded-3xl border-2 border-dashed border-white/20 p-6 text-center"
             onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => { e.preventDefault(); if (e.dataTransfer.files) void addFiles(e.dataTransfer.files); }}
+            onDrop={(e) => {
+              e.preventDefault();
+              const fs = e.dataTransfer.files;
+              if (!fs) return;
+              // 3.2: a dropped video opens the frame picker; images go
+              // through the normal photo path.
+              const vid = Array.from(fs).find((f) => f.type.startsWith("video/") || /\.(mp4|webm|mov|m4v)$/i.test(f.name));
+              if (vid) pickVideoFile(vid);
+              else void addFiles(fs);
+            }}
           >
             <ImagePlus size={34} className="mx-auto text-[#25D366]" />
             <p className="mt-2 text-sm font-extrabold">{t.dropHere}</p>
@@ -546,9 +630,81 @@ export function MakerPage() {
             <button type="button" className="btn-primary mt-3 rounded-full px-5 py-2 text-sm" onClick={() => fileRef.current?.click()}>
               {t.addFiles}
             </button>
+            <button type="button" className="glass-soft mt-3 ms-2 rounded-full px-5 py-2 text-sm font-bold" onClick={() => videoInputRef.current?.click()}>
+              <Film size={14} className="me-1 inline" /> {t.makerVideoAdd}
+            </button>
             <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" multiple className="hidden" aria-label={t.addFiles}
               onChange={(e) => { if (e.target.files) void addFiles(e.target.files); e.target.value = ""; }} />
+            <input ref={videoInputRef} type="file" accept={VIDEO_ACCEPT} className="hidden" aria-label={t.makerVideoAdd}
+              onChange={(e) => { pickVideoFile(e.target.files?.[0]); e.target.value = ""; }} />
           </div>
+          {/* 3.2 — video frame picker: scrub to a frame and capture it as
+              a photo sticker. Opens automatically from ?video=1. */}
+          {framePickerOpen && (
+            <div className="mt-4 rounded-3xl border border-white/10 bg-white/5 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-sm font-black"><Film size={15} className="me-1 inline text-[#25D366]" />{t.makerVideoTitle}</p>
+                <button type="button" className="glass-soft rounded-full px-3 py-1.5 text-xs font-bold" onClick={() => setFramePickerOpen(false)}>
+                  {t.makerVideoDone}
+                </button>
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">{t.makerVideoHint}</p>
+              {!videoUrl ? (
+                <button type="button" className="btn-primary mt-3 rounded-full px-5 py-2 text-sm" onClick={() => videoInputRef.current?.click()}>
+                  {t.makerVideoAdd}
+                </button>
+              ) : (
+                <>
+                  <div className="relative mx-auto mt-3 max-w-[480px] overflow-hidden rounded-2xl bg-black">
+                    <video
+                      ref={videoRef}
+                      src={videoUrl}
+                      className="max-h-[400px] w-full"
+                      playsInline
+                      muted
+                      controls
+                      preload="metadata"
+                      onLoadedMetadata={(e) => { setVideoDuration(e.currentTarget.duration || 0); setFrameTime(0); }}
+                      onTimeUpdate={(e) => setFrameTime(e.currentTarget.currentTime)}
+                      onSeeked={(e) => setFrameTime(e.currentTarget.currentTime)}
+                    />
+                  </div>
+                  <div className="mx-auto mt-3 max-w-[480px]">
+                    <div className="flex items-center justify-between gap-2 text-xs font-bold">
+                      <span>{t.makerVideoTitle}</span>
+                      <span>{fmtVideoTime(frameTime)} / {fmtVideoTime(videoDuration)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={Math.max(0, videoDuration - 0.05)}
+                      step={0.1}
+                      value={Math.min(frameTime, Math.max(0, videoDuration - 0.05))}
+                      onChange={(e) => {
+                        const v = parseFloat(e.target.value);
+                        setFrameTime(v);
+                        const el = videoRef.current;
+                        if (el) { try { el.currentTime = v; } catch { /* ignore */ } }
+                      }}
+                      className="mt-1 w-full"
+                      aria-label={t.makerVideoTitle}
+                    />
+                    <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+                      <button type="button" className="btn-primary rounded-full px-5 py-2.5 text-sm" disabled={!videoDuration} onClick={() => void captureFrame()}>
+                        {t.makerVideoUseFrame}
+                      </button>
+                      <button type="button" className="glass-soft rounded-full px-4 py-2.5 text-xs font-bold" onClick={() => videoInputRef.current?.click()}>
+                        {t.makerVideoChange}
+                      </button>
+                      {framesCaptured > 0 && (
+                        <span className="text-xs font-bold text-[#25D366]">{t.makerVideoFrames.replace("{n}", String(framesCaptured))}</span>
+                      )}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
           {items.length > 0 && (
             <div className="mt-4 grid grid-cols-4 gap-2 sm:grid-cols-6">
               {items.map((it, idx) => (
@@ -779,7 +935,7 @@ export function MakerPage() {
           </div>
 
           <div className="glass max-h-[720px] overflow-y-auto rounded-3xl p-4">
-            <h3 className="flex items-center gap-1.5 text-sm font-black"><Layers size={15} /> {t.editorTools}</h3>
+            <h2 className="flex items-center gap-1.5 text-sm font-black"><Layers size={15} /> {t.editorTools}</h2>
             <div className="mt-3 space-y-3">
               {slider(t.zoom, Math.round(selected.style.scale * 100), 40, 100, (v) => updateItem(selected.id, { style: { ...selected.style, scale: v / 100 } }, true), "%")}
               {slider(t.rotate, selected.style.rotation, -45, 45, (v) => updateItem(selected.id, { style: { ...selected.style, rotation: v } }, true), "°")}
@@ -799,7 +955,7 @@ export function MakerPage() {
               {slider(t.quality, Math.round(selected.style.quality * 100), 50, 100, (v) => updateItem(selected.id, { style: { ...selected.style, quality: v / 100 } }, true), "%")}
             </div>
 
-            <h4 className="mt-5 text-xs font-black text-[var(--dim)]">{t.templates}</h4>
+            <h3 className="mt-5 text-xs font-black text-[var(--dim)]">{t.templates}</h3>
             <div className="mt-2 flex flex-wrap gap-1.5">
               {([
                 ["white", t.tplWhite], ["black", t.tplBlack], ["neon", t.tplNeon],
@@ -811,7 +967,7 @@ export function MakerPage() {
               ))}
             </div>
 
-            <h4 className="mt-5 text-xs font-black text-[var(--dim)]">{t.textLabel}</h4>
+            <h3 className="mt-5 text-xs font-black text-[var(--dim)]">{t.textLabel}</h3>
             <div className="mt-2 flex gap-1.5">
               <input value={textInput} onChange={(e) => setTextInput(e.target.value)} placeholder={t.textLabel} aria-label={t.textLabel} maxLength={30}
                 className="glass-soft min-w-0 flex-1 rounded-xl px-3 py-2 text-sm outline-none" />
@@ -892,7 +1048,7 @@ export function MakerPage() {
       {/* STEP 5 — preview & export */}
       {step === 5 && (
         <div className="glass mt-5 rounded-3xl p-5">
-          <h3 className="text-lg font-black">{packName || "—"} · {items.length} {t.stickersCount}</h3>
+          <h2 className="text-lg font-black">{packName || "—"} · {items.length} {t.stickersCount}</h2>
           {packDesc && <p className="mt-1 text-sm text-[var(--dim)]">{packDesc}</p>}
           <div className="mt-4 grid grid-cols-3 gap-2.5 sm:grid-cols-4 lg:grid-cols-6">
             {items.map((it) => (

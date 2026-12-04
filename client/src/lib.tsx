@@ -15,11 +15,13 @@ export type Route =
   | { name: "home" }
   | { name: "explore"; categoryId?: number | null; query?: string }
   | { name: "gallery" }
-  | { name: "pack"; packId: number }
+  | { name: "pack"; packId: number; addToWhatsApp?: boolean }
   | { name: "upload" }
-  | { name: "maker"; sound?: boolean }
+  | { name: "maker"; sound?: boolean; video?: boolean }
   | { name: "categories" }
-  | { name: "profile" }
+  // v34 (Phase 4.1): public creator profile — /creator/<profile uuid>.
+  | { name: "creator"; userId: string }
+  | { name: "profile"; tab?: "mine" | "favorites" | "following" }
   | { name: "admin" }
   | { name: "notFound" };
 
@@ -39,11 +41,30 @@ export function parseRoute(pathname: string, search: string): Route {
   }
   if (path === "/gallery") return { name: "gallery" };
   const packMatch = /^\/pack\/(\d+)$/.exec(path);
-  if (packMatch) return { name: "pack", packId: Number(packMatch[1]) };
+  if (packMatch) {
+    // ?addToWhatsApp=1 is the companion app's App Link arrival: the browser
+    // loaded this URL, which means the app did NOT intercept it. The pack
+    // page reads the flag and shows the honest "couldn't open the app"
+    // panel instead of any fake success state.
+    return { name: "pack", packId: Number(packMatch[1]), addToWhatsApp: params.get("addToWhatsApp") === "1" || undefined };
+  }
   if (path === "/upload") return { name: "upload" };
-  if (path === "/maker") return { name: "maker", sound: params.get("sound") === "1" };
+  // 3.2: ?video=1 opens the Maker's video frame picker (pick video →
+  // scrub to a frame → capture it as a photo sticker). ?sound=1 is the
+  // SoundMaker mode; the two flags never combine.
+  if (path === "/maker") return { name: "maker", sound: params.get("sound") === "1", video: params.get("video") === "1" };
   if (path === "/categories") return { name: "categories" };
-  if (path === "/profile") return { name: "profile" };
+  // v34 (Phase 4.1): /creator/<uuid> — a non-uuid id is not a creator
+  // URL at all, so it falls through to notFound like any unknown path.
+  const creatorMatch = /^\/creator\/([0-9a-fA-F-]{36})$/.exec(path);
+  if (creatorMatch) return { name: "creator", userId: creatorMatch[1]!.toLowerCase() };
+  if (path === "/profile") {
+    // 2.1: deep-linkable profile tab (?tab=favorites opens the favorites
+    // view; ?tab=following opens the following list — v34, Phase 4.1;
+    // anything else falls back to "mine").
+    const tab = params.get("tab");
+    return { name: "profile", tab: tab === "favorites" || tab === "following" ? tab : undefined };
+  }
   if (path === "/admin") return { name: "admin" };
   return { name: "notFound" };
 }
@@ -72,17 +93,25 @@ export function routeUrl(route: Route): string {
     case "gallery":
       return withParams("/gallery");
     case "pack":
-      return withParams(`/pack/${route.packId}`);
+      return withParams(`/pack/${route.packId}`, (p) => {
+        if (route.addToWhatsApp) p.set("addToWhatsApp", "1");
+      });
     case "upload":
       return withParams("/upload");
     case "maker":
       return withParams("/maker", (p) => {
         if (route.sound) p.set("sound", "1");
+        if (route.video) p.set("video", "1");
       });
     case "categories":
       return withParams("/categories");
+    case "creator":
+      return withParams(`/creator/${route.userId}`);
     case "profile":
-      return withParams("/profile");
+      return withParams("/profile", (p) => {
+        if (route.tab === "favorites") p.set("tab", "favorites");
+        if (route.tab === "following") p.set("tab", "following");
+      });
     case "admin":
       return withParams("/admin");
     case "notFound":

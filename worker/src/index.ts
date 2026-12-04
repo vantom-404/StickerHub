@@ -51,6 +51,8 @@ const WRITE_ACTIONS = new Set<string>([
   "removeAudio",
   "toggleFavorite",
   "toggleLike",
+  // v34 (Phase 4.1): follow/unfollow is an authenticated write.
+  "toggleFollow",
   "reportContent",
   "updateProfile",
   "removeBackground",
@@ -263,7 +265,9 @@ function isStaticAssetPath(pathname: string): boolean {
   if (
     pathname.startsWith("/assets/") ||
     pathname.startsWith("/icons/") ||
-    pathname.startsWith("/favicon")
+    pathname.startsWith("/downloads/") ||
+    pathname.startsWith("/favicon") ||
+    pathname.startsWith("/.well-known/")
   ) {
     return true;
   }
@@ -297,6 +301,7 @@ function cacheControlForAsset(pathname: string): string | null {
   if (pathname.startsWith("/assets/")) return "public, max-age=31536000, immutable";
   if (
     pathname.startsWith("/icons/") ||
+    pathname.startsWith("/downloads/") ||
     pathname.startsWith("/favicon") ||
     pathname === "/apple-touch-icon.png" ||
     pathname === "/manifest.webmanifest" ||
@@ -306,6 +311,7 @@ function cacheControlForAsset(pathname: string): string | null {
   }
   if (pathname === "/sw.js") return "no-cache";
   if (pathname === "/sitemap.xml") return "public, max-age=3600";
+  if (pathname.startsWith("/.well-known/")) return "public, max-age=3600";
   return null;
 }
 

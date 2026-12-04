@@ -1,0 +1,12 @@
+# Gradle / Android build outputs
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+# Keystores — NEVER commit a release keystore. The debug keystore is
+# generated locally by the Android Gradle Plugin on first debug build;
+# see README.md ("Signing") before any release build.
+*.jks
+*.keystore

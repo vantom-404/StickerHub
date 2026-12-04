@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
         xmlns:xhtml="http://www.w3.org/1999/xhtml">
-  <!-- StickerHub is a single-page app: / is the only real URL. The in-app
-       views (explore, gallery, maker, upload, categories, profile) are
-       client-side state, not separate URLs, so they are not listed here. -->
+  <!-- Fallback sitemap: lists only the homepage. The app has real,
+       routable URLs since v22 (explore, gallery, maker, upload,
+       categories, profile, /explore?category=<id>, /pack/<id>) and the
+       Worker serves a dynamic sitemap with all of them; this static
+       file exists only as a fallback. -->
   <url>
     <loc>https://hub.stikora.workers.dev/</loc>
     <lastmod>2026-12-01</lastmod>

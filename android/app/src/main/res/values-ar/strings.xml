@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Arabic strings. The app label stays "StickerHub Stickers" in
+         both languages (brand-guideline deviation — see values/strings.xml). -->
+    <string name="app_name">StickerHub Stickers</string>
+    <string name="app_tagline">StickerHub Stickers</string>
+    <string name="app_subtitle">أي حزمة من الموقع، مباشرة إلى واتساب.</string>
+
+    <string name="hint_pack_id">رقم الحزمة (مثال: 24)</string>
+    <string name="hint_enter_pack_id">اكتب رقم حزمة StickerHub، أو افتح رابط حزمة من الموقع.</string>
+    <string name="load_pack">تحميل</string>
+    <string name="back_to_pack_entry">رجوع لإدخال الحزمة</string>
+
+    <string name="status_loading">جارٍ تحميل الحزمة…</string>
+    <string name="status_waiting_whatsapp">بانتظار واتساب… أكّد الحزمة داخل واتساب لإتمام الإضافة.</string>
+    <string name="status_not_added">لم تتم إضافة الحزمة — تم تجاهلها داخل واتساب.</string>
+    <string name="status_not_added_verified">لم يضف واتساب الحزمة. حاول مرة أخرى، أو حدّث واتساب.</string>
+    <string name="status_added_verified">تمت إضافة الحزمة إلى واتساب — تم التحقق.</string>
+
+    <string name="pack_meta">بواسطة %1$s · %2$d ملصق · %3$s</string>
+    <string name="unknown_publisher">ناشر غير معروف</string>
+    <string name="animated">متحركة</string>
+    <string name="sticker_static">ثابتة</string>
+
+    <string name="validation_ok">هذه الحزمة تجتاز كل فحوصات واتساب.</string>
+    <string name="validation_errors_title">لا يمكن إضافة هذه الحزمة إلى واتساب:</string>
+    <string name="validation_warnings_title">تنبيهات:</string>
+
+    <string name="add_to_whatsapp">إضافة إلى واتساب</string>
+    <string name="already_added">تمت إضافتها إلى واتساب بالفعل</string>
+    <string name="install_whatsapp">تثبيت واتساب</string>
+
+    <string name="error_invalid_pack_id">اكتب رقم حزمة صحيح.</string>
+    <string name="error_pack_not_found">الحزمة غير موجودة أو غير منشورة. (الموقع يرجع نفس الرسالة في الحالتين.)</string>
+    <string name="error_network">تعذّر الوصول إلى StickerHub. تحقق من الاتصال وحاول مرة أخرى.</string>
+    <string name="error_rate_limited">طلبات كثيرة جداً — حاول مرة أخرى بعد %1$d ثانية.</string>
+    <string name="error_whatsapp_not_installed">واتساب غير مثبّت على هذا الجهاز. ثبّت واتساب لإضافة حزم الملصقات.</string>
+    <string name="error_whatsapp_too_old">إصدار واتساب هذا قديم ولا يدعم إضافة حزم الملصقات. حدّث واتساب من متجر Play.</string>
+    <string name="error_validation_rejected">رفض واتساب هذه الحزمة. إنها لا تستوفي متطلبات ملصقات واتساب.</string>
+    <string name="error_validation_rejected_debug">رفض واتساب هذه الحزمة: %1$s</string>
+
+    <string name="sticker_image_description">معاينة الملصق</string>
+
+    <!-- صانع الملصقات الصوتية (v1.3.0). صياغة صادقة زي الموقع:
+         التصدير بيجهّز فيديو لمحرر واتساب نفسه؛ التطبيق لا يضيف
+         ملصقات صوتية مباشرة. -->
+    <string name="sound_open_maker">ملصق صوتي</string>
+    <string name="sound_maker_title">صانع الملصقات الصوتية</string>
+    <string name="sound_maker_subtitle">اصنع ملصقاً بصوت من فيديو.</string>
+    <string name="sound_how_it_works">واتساب هو اللي بيعمل الملصق الصوتي: افتح الفيديو المُصدَّر في محرر ملصقات واتساب واضغط زرار الصوت، وسيتحول لملصق صوتي يشتغل صوته لما حد يدوس عليه. الحزم وملفات ZIP لا تحمل صوتاً — الأداة دي بتجهّز الفيديو بس.</string>
+    <string name="sound_pick_video">اختر فيديو</string>
+    <string name="sound_video_hint">MP4 / WebM / MOV — حتى 50 ميجا، والأفضل 10 ثوانٍ أو أقل</string>
+    <string name="sound_video_too_big">الفيديو ده %1$s ميجا — فوق حد 50 ميجا. اختر فيديو أصغر.</string>
+    <string name="sound_video_info">المدة: %1$s ث · %2$s</string>
+    <string name="sound_with_audio">بصوت</string>
+    <string name="sound_without_audio">بدون صوت</string>
+    <string name="sound_preview_clip">معاينة المقطع</string>
+    <string name="sound_clip_title">تحديد المقطع</string>
+    <string name="sound_clip_start">البداية</string>
+    <string name="sound_clip_duration">مدة المقطع</string>
+    <string name="sound_audio_title">الصوت</string>
+    <string name="sound_keep_original">الاحتفاظ بصوت الفيديو الأصلي</string>
+    <string name="sound_attach_audio">ربط ملف صوتي</string>
+    <string name="sound_audio_hint">MP3 / OGG / WebM / WAV / M4A — حتى 16 ميجا</string>
+    <string name="sound_audio_too_big">الملف الصوتي ده %1$s ميجا — فوق حد 16 ميجا. اختر ملف أصغر.</string>
+    <string name="sound_record_voice">سجّل صوتك</string>
+    <string name="sound_no_audio">بدون صوت</string>
+    <string name="sound_record_start">ابدأ التسجيل</string>
+    <string name="sound_record_stop">أوقف التسجيل</string>
+    <string name="sound_recording">جارٍ التسجيل… %1$s</string>
+    <string name="sound_audio_attached">مرفق: %1$s</string>
+    <string name="sound_recorded">تم تسجيل الصوت</string>
+    <string name="sound_no_audio_track">الفيديو ده مفيهوش صوت — اربط ملف صوتي أو سجّل صوتك أو اختر فيديو بصوت.</string>
+    <string name="sound_export">تصدير الفيديو</string>
+    <string name="sound_exporting">جارٍ التصدير…</string>
+    <string name="sound_exported">تم التصدير: %1$s</string>
+    <string name="sound_exported_webm">تم التصدير WebM (الجهاز ده مفيهوش مشفّر MP4): %1$s</string>
+    <string name="sound_note_webm_audio_dropped">تحذير: الصوت الأصلي اتشال — نسخة WebM دي صامتة. اربط ملف صوتي عشان يفضل فيه صوت.</string>
+    <string name="sound_note_audio_unreadable">تحذير: الملف الصوتي المربوط مقدرش يتقرا — الفيديو المُصدَّر صامت. جرّب ملف صوتي تاني.</string>
+    <string name="sound_export_failed">فشل التصدير: %1$s</string>
+    <string name="sound_share">مشاركة الفيديو</string>
+    <string name="sound_saved_downloads">تم الحفظ في التنزيلات.</string>
+    <string name="sound_pick_video_first">اختر فيديو أولاً.</string>
+    <string name="sound_pick_audio_first">اربط ملف صوتي أو سجّل صوتك أولاً.</string>
+    <string name="sound_permission_needed">لازم إذن الميكروفون عشان تسجّل صوتك.</string>
+    <string name="sound_back">رجوع</string>
+
+    <!-- قص الإطار (v1.4.0) — نفس أداة الموقع (v23). -->
+    <string name="crop_title">قصّ الإطار</string>
+    <string name="crop_enable">قصّ الإطار</string>
+    <string name="crop_disable">إلغاء القص</string>
+    <string name="crop_hint">اسحب الإطار للتحريك، واسحب زاوية أو حافة لتغيير الحجم. الاستيكر المُصدَّر بيستخدم المنطقة دي.</string>
+    <string name="crop_aspect_free">حر</string>
+    <string name="crop_x">س %</string>
+    <string name="crop_y">ص %</string>
+    <string name="crop_w">العرض %</string>
+    <string name="crop_h">الارتفاع %</string>
+    <string name="crop_safe_hint">الزوايا الصفراء المنقّطة أماكن الشعارات — خلّي الإطار جوّاها عشان تطلع برّه القص.</string>
+    <string name="crop_preview_label">معاينة 512×512</string>
+    <string name="crop_reset">إعادة تعيين القص</string>
+    <!-- تصدير استيكر متحرك مباشر (v1.4.0). -->
+    <string name="sound_export_sticker">تصدير استيكر (WebP)</string>
+    <string name="sound_exporting_sticker">جارٍ عمل الاستيكر…</string>
+    <string name="sound_exported_sticker">تم تصدير الاستيكر: %1$s (%2$s ك.ب)</string>
+    <string name="sound_sticker_no_sound">الاستيكر ده من غير صوت — صيغة WebP مبتشيلش صوت. عشان استيكر بصوت، استخدم تصدير الفيديو في محرر واتساب نفسه.</string>
+    <string name="sound_sticker_too_big">لسه %1$s ك.ب — فوق حد واتساب 500 ك.ب. جرّب مقطع أقصر أو منطقة أصغر.</string>
+    <string name="sound_share_sticker">مشاركة الاستيكر</string>
+
+    <!-- صورة لاستيكر (v1.7.0). واتساب بيحتاج 3 ملصقات على الأقل في
+         الحزمة — الواجهة بتقول كده بوضوح؛ صورة لوحدها مينفعش تتضاف. -->
+    <string name="photo_open_maker">صورة لاستيكر</string>
+    <string name="photo_open_maker_sub">حوّل أي صورة لاستيكر واتساب — قصّها، شيل الخلفية، وضيفها بضغطة واحدة.</string>
+    <string name="photo_maker_title">صورة لاستيكر</string>
+    <string name="photo_maker_subtitle">اختر صورة، قصّها، وضيفها لواتساب.</string>
+    <string name="photo_pick_title">1 — اختر صورة</string>
+    <string name="photo_pick_gallery">اختر من المعرض</string>
+    <string name="photo_take_photo">التقط صورة</string>
+    <string name="photo_pick_hint">JPG / PNG / WebP — أي صورة على تليفونك</string>
+    <string name="photo_pick_first">اختر صورة أولاً.</string>
+    <string name="photo_camera_permission">لازم إذن الكاميرا عشان تلتقط صورة.</string>
+    <string name="photo_decode_failed">مقدرش يقرا الصورة دي. جرّب صورة تانية.</string>
+    <string name="photo_crop_title">2 — قصّ الاستيكر</string>
+    <string name="photo_crop_hint">اسحب الإطار للتحريك، واسحب زاوية أو حافة لتغيير الحجم. الاستيكرات مربعة (512×512).</string>
+    <string name="photo_preview_label">معاينة الاستيكر</string>
+    <string name="photo_remove_bg">إزالة الخلفية</string>
+    <string name="photo_remove_bg_hint">بتشيل الخلفية بلون واحد. لو الصورة مفيهاش خلفية بلون واحد، الأصل بيفضل زي ما هو.</string>
+    <string name="photo_bg_removed">تمت إزالة الخلفية.</string>
+    <string name="photo_bg_kept">مفيش خلفية بلون واحد — الأصل فضل زي ما هو.</string>
+    <string name="photo_bg_would_erase">إزالة الخلفية كانت هتمسح الصورة — الأصل فضل زي ما هو.</string>
+    <string name="photo_save_sticker">حفظ الاستيكر</string>
+    <string name="photo_saving">جارٍ حفظ الاستيكر…</string>
+    <string name="photo_saved">تم حفظ الاستيكر %1$d (%2$s ك.ب) — %3$d من 3 اللازمين لواتساب.</string>
+    <string name="photo_saved_full">تم حفظ الاستيكر %1$d (%2$s ك.ب).</string>
+    <string name="photo_too_big">لسه %1$s ك.ب — فوق حد واتساب 100 ك.ب للاستيكر الثابت.</string>
+    <string name="photo_save_failed">مقدرش يحفظ الاستيكر: %1$s</string>
+    <string name="photo_pack_full">حزمتك فيها 30 استيكر — الحد الأقصى لواتساب.</string>
+    <string name="photo_pack_title">حزمتك</string>
+    <string name="photo_pack_name">ملصقات صوري</string>
+    <string name="photo_sticker_name">استيكر %1$d</string>
+    <string name="photo_count">الاستيكرات في حزمتك: %1$d / 3 كحد أدنى</string>
+    <string name="photo_need_more">ضيف %1$d استيكر كمان — واتساب بيحتاج 3 على الأقل في الحزمة.</string>
+
+    <!-- تلميع المفضلات والمشاركة (v1.8.0، المرحلة 4.2). -->
+    <string name="recent_packs">حزم حديثة</string>
+    <string name="share_pack_link">مشاركة رابط الحزمة</string>
+    <string name="share_pack_text">%1$s\nhttps://hub.stikora.workers.dev/pack/%2$d</string>
+    <string name="retry">إعادة المحاولة</string>
+    <string name="pack_cover_description">غلاف الحزمة</string>
+</resources>

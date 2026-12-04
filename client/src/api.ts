@@ -87,6 +87,8 @@ export interface PackSummary {
   downloadCount: number;
   likeCount: number;
   stickerCount: number;
+  // v34 (Phase 4.1): pack owner's profile id (creator page + Follow button).
+  ownerId: string;
   ownerName: string;
   ownerUsername: string;
   liked: boolean;
@@ -95,6 +97,19 @@ export interface PackSummary {
   hasAnimated: boolean;
   previewUrls: string[];
   createdAt: string;
+}
+
+/** v34 (Phase 4.1): a creator card — public profile + live counts. */
+export interface CreatorItem {
+  id: string;
+  displayName: string;
+  username: string;
+  bio: string;
+  avatarUrl: string | null;
+  packCount: number;
+  followerCount: number;
+  followingCount: number;
+  isFollowing: boolean;
 }
 
 /* ------------------------------ action map ------------------------------- */
@@ -241,6 +256,25 @@ export interface ActionDefs {
     request: PackOrSticker;
     response: { liked: boolean; likeCount: number };
   };
+  // v34 (Phase 4.1): follow creators. toggleFollow flips the caller's
+  // follow of one creator; getCreator returns the creator + their
+  // published packs; listFollowers / listFollowing return public lists.
+  toggleFollow: {
+    request: { userId: string };
+    response: { following: boolean; followerCount: number };
+  };
+  getCreator: {
+    request: { userId: string };
+    response: { creator: CreatorItem; packs: PackSummary[] };
+  };
+  listFollowers: {
+    request: { userId: string };
+    response: { users: CreatorItem[] };
+  };
+  listFollowing: {
+    request: { userId: string };
+    response: { users: CreatorItem[] };
+  };
   recordDownload: {
     request: PackOrSticker & { kind?: string };
     response: Ok;
@@ -255,6 +289,7 @@ export interface ActionDefs {
       myPacks: number;
       publishedPacks: number;
       favorites: number;
+      following: number;
       totalDownloads: number;
       totalLikes: number;
     };
@@ -368,7 +403,8 @@ export interface ActionDefs {
   };
   adminReviewPack: {
     request: { packId: number; action: "publish" | "reject" | "feature" | "unfeature" };
-    response: Ok;
+    // whatsappWarnings: warn-only WhatsApp rule ids on publish (never blocks).
+    response: { ok: true; whatsappWarnings: string[] };
   };
   adminResolveReport: {
     request: { reportId: number; status: "resolved" | "dismissed" };
