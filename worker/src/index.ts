@@ -285,11 +285,12 @@ function normalizePath(pathname: string): string {
   return pathname;
 }
 
-/** True for a known client route, including /pack/<numeric id>. */
+/** True for a known client route, including /pack/<numeric id> and /creator/<uuid>. */
 function isKnownRoute(pathname: string): boolean {
   const p = normalizePath(pathname);
   if (KNOWN_ROUTES.has(p)) return true;
   if (p.startsWith("/pack/")) return /^\d+$/.test(p.slice("/pack/".length));
+  if (p.startsWith("/creator/")) return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(p.slice("/creator/".length));
   return false;
 }
 
