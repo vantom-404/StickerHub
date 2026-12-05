@@ -1,13 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- StickerHub site identity — DARK ONLY (v1.7.0 dark-theme fix).
-     The app is dark on every phone, whatever the system mode: the
-     light variant that used to live here (background #F1F5F9, surface
-     #FFFFFF) showed a WHITE background on phones in light mode — the
-     bug the user reported ("الخلفية تبقاش بيضة"). Every activity
-     forces MODE_NIGHT_YES before super.onCreate, and these dark
-     values are now the default fallback too, so light can never win.
-     Background #0B1020, surface #151C2F, primary #25D366,
-     accent #7C5CFC, text #F8FAFC — exactly the website palette. -->
+<!-- StickerHub identity — music-player charcoal theme (v1.9.0).
+     The reference design the user sent (music player, Playlists +
+     Favorites screens): dark charcoal screens, large radii, soft
+     elevated surfaces, circular buttons, green accent. Palette
+     sampled from the reference images: screen background #23282C,
+     elevated surfaces #2E3339, deeper tiles #3A4048, muted gray
+     secondary text #9AA3AD, white titles #F8FAFC, accent green
+     #25D366 (StickerHub green — the reference's orange, recolored).
+     The app is dark on every phone, whatever the system mode:
+     every activity forces MODE_NIGHT_YES before super.onCreate,
+     and these dark values are the default fallback too, so light
+     can never win. (The v1.7.0 fix moved the palette from navy
+     #0B1020/#151C2F to this charcoal; the green accent is unchanged.) -->
 <resources>
     <color name="sticker_primary">#25D366</color>
     <color name="sticker_on_primary">#0B1020</color>
@@ -26,12 +30,16 @@
          not used as a UI color — the app's accent is the green above. -->
     <color name="sticker_accent">#7C5CFC</color>
 
-    <color name="sticker_background">#0B1020</color>
-    <color name="sticker_surface">#151C2F</color>
-    <color name="sticker_surface_variant">#1E293B</color>
+    <color name="sticker_background">#23282C</color>
+    <color name="sticker_surface">#2E3339</color>
+    <color name="sticker_surface_variant">#3A4048</color>
     <color name="sticker_text">#F8FAFC</color>
-    <color name="sticker_text_secondary">#94A3B8</color>
-    <color name="sticker_stroke">#26344D</color>
+    <color name="sticker_text_secondary">#9AA3AD</color>
+    <color name="sticker_stroke">#3D444D</color>
+
+    <!-- Active-row tint (reference "now playing" / Favorites row):
+         dark green-charcoal used for the loaded pack title pill. -->
+    <color name="sticker_active_bg">#152A1F</color>
 
     <color name="sticker_error">#F87171</color>
     <color name="sticker_error_bg">#2A1518</color>

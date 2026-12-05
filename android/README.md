@@ -1,6 +1,6 @@
 # StickerHub Stickers — Android companion app
 
-> Canonical Android project: `~/workspace/stickerhub-cloudflare/android/` (v1.8.0, versionCode 9 — Phase 4.2 favorites/share polish; dark theme forced, same as the website). The stale v1.0.0 snapshot that used to live at `~/workspace/stickerhub-whatsapp/android/` was removed in Phase 2.6 (2026-12-03) — do not build, edit, or judge the app from any other tree.
+> Canonical Android project: `~/workspace/stickerhub-cloudflare/android/` (v1.9.0, versionCode 10 — music-player charcoal theme restyle, per the user's reference images; dark theme forced, same as the website). The stale v1.0.0 snapshot that used to live at `~/workspace/stickerhub-whatsapp/android/` was removed in Phase 2.6 (2026-12-03) — do not build, edit, or judge the app from any other tree.
 
 Companion app for [StickerHub](https://hub.stikora.workers.dev) that adds a
 StickerHub pack to WhatsApp using the **official** WhatsApp/stickers
@@ -59,7 +59,11 @@ guidelines.
    counter until then). Dark theme is forced app-wide (v1.7.0):
    the default palette is dark and every activity sets
    `MODE_NIGHT_YES` — the app can never render the old white
-   background again, whatever the system mode.
+   background again, whatever the system mode. v1.9.0 restyled that
+   dark theme to the music-player charcoal design the user sent as
+   reference (charcoal #23282C background, large radii, soft
+   elevation, circular buttons, green #25D366 accent, pill primary
+   buttons, numbered sticker rows).
 
 ## Architecture
 

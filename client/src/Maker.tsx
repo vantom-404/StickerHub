@@ -1067,7 +1067,7 @@ export function MakerPage() {
           </div>
           <div className="mt-5 flex flex-wrap gap-2">
             <button type="button" className="btn-primary flex items-center gap-2 rounded-full px-5 py-3 text-sm" disabled={busy} onClick={() => void shareZipWhatsApp()}>
-              <Send size={16} /> {t.addToWhatsApp}
+              <Send size={16} /> {t.shareZip}
             </button>
             <button type="button" className="btn-accent flex items-center gap-2 rounded-full px-5 py-3 text-sm" disabled={busy} onClick={() => void exportZipLocal()}>
               <Download size={16} /> {t.exportZip}

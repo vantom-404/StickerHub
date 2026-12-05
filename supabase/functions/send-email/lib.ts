@@ -9,6 +9,24 @@
 //                   site_url, token_new, token_hash_new, old_email, ... } }
 // The hook expects a 200 response with an (empty) JSON object after the
 // email has been sent. A 5xx makes Supabase retry (up to 3 times).
+//
+// DESIGN SYSTEM (shared by all four renderers + the signup template file):
+// one responsive, table-based layout with inline styles only — it must
+// render in Gmail (web + app), Apple Mail and Outlook. Fluid card
+// (width 100% + max-width 600px, never a fixed pixel width), viewport
+// meta, a mobile media query (max-width 600px) that shrinks padding and
+// makes the button full-width. Compact type scale: wordmark 28px,
+// heading (h1) 19px, body (h2) 13px, tagline 14px, fallback 12px,
+// footer 11px; small green button (14px, 10px 28px padding, ~40px tall).
+// Dark StickerHub identity: background #0B1020, card #151C2F, green accent #25D366,
+// titles #F8FAFC, RTL Arabic. The signup template
+// (workspace/stickerhub-email-template/confirm-signup.html) mirrors this
+// exact system by hand — if you change a token here, change it there too
+// and regenerate template.ts.
+// NOTE on the Latin wordmark: the email body is RTL, so the two Latin
+// runs ("Sticker" + badge "Hub") lay out right-to-left and read as
+// "Hub Sticker". The wordmark cell (and the footer site line) are
+// therefore wrapped in dir="ltr" so they always read Sticker then Hub.
 
 export interface HookUser {
   email?: string;
@@ -109,6 +127,129 @@ export function buildConfirmationUrl(
 }
 
 // ---------------------------------------------------------------------------
+// Shared responsive email design system
+// ---------------------------------------------------------------------------
+
+const SITE_URL = "https://hub.stikora.workers.dev";
+
+/**
+ * Head + opening markup. `preheader` is the hidden preview line shown in
+ * the inbox list — keep it short and specific to the email.
+ */
+function emailDocStart(title: string, preheader: string): string {
+  return `<!DOCTYPE html>
+<html dir="rtl" lang="ar">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="x-apple-disable-message-reformatting">
+<meta name="color-scheme" content="dark">
+<meta name="supported-color-schemes" content="dark">
+<title>${escapeHtml(title)}</title>
+<style>
+@media only screen and (max-width: 600px) {
+  .email-outer { padding: 20px 12px !important; }
+  .email-body { padding: 28px 20px !important; }
+  .email-heading { font-size: 18px !important; }
+  .email-button { display: block !important; width: 100% !important; box-sizing: border-box; }
+}
+</style>
+</head>
+<body style="margin:0;padding:0;background-color:#0B1020;font-family:'Segoe UI',Tahoma,Arial,sans-serif;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%;" dir="rtl">
+<div style="display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all;">${escapeHtml(preheader)}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#0B1020;">
+<tr><td align="center" class="email-outer" style="padding:32px 16px;">
+<table role="presentation" class="email-card" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;background-color:#151C2F;border-radius:20px;">
+<tr><td class="email-body" style="padding:40px 32px;text-align:center;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="text-align:center;">`;
+}
+
+/** Brand header: wordmark, tagline, green rule. Shared by every email.
+ * The wordmark cell is dir="ltr": in the RTL body the two Latin runs
+ * would otherwise render as "Hub Sticker". */
+function emailHeader(): string {
+  return `<tr><td dir="ltr" style="font-size:28px;font-weight:800;color:#F8FAFC;line-height:1.3;">Sticker<span style="background-color:#25D366;color:#FFFFFF;border-radius:8px;padding:2px 10px;display:inline-block;">Hub</span></td></tr>
+<tr><td style="padding-top:6px;font-size:14px;color:#25D366;">ملصقات واتساب بتصميمك أنت</td></tr>
+<tr><td style="padding-top:20px;"><table role="presentation" align="center" width="48" cellpadding="0" cellspacing="0" border="0"><tr><td style="background-color:#25D366;height:3px;border-radius:2px;font-size:0;line-height:0;">&nbsp;</td></tr></table></td></tr>`;
+}
+
+/** Large section heading (h1). */
+function rowHeading(text: string): string {
+  return `<tr><td class="email-heading" style="padding-top:28px;font-size:19px;font-weight:700;color:#F8FAFC;line-height:1.5;">${escapeHtml(text)}</td></tr>`;
+}
+
+/** Body paragraph (h2, smaller than the heading; already-escaped HTML allowed). */
+function rowBody(html: string): string {
+  return `<tr><td style="padding-top:16px;font-size:13px;line-height:1.9;color:#CBD5E1;">${html}</td></tr>`;
+}
+
+/** Primary call-to-action button — small and compact (~40px tall; full-width on mobile). */
+function rowButton(url: string, label: string): string {
+  return `<tr><td style="padding-top:28px;">
+<a class="email-button" href="${escapeHtml(url)}" style="display:inline-block;background-color:#25D366;color:#06281A;font-size:14px;font-weight:700;text-decoration:none;padding:10px 28px;border-radius:10px;mso-padding-alt:10px 28px;">${escapeHtml(label)}</a>
+</td></tr>`;
+}
+
+/** Plain instruction row for when the button does not work. The URL is
+ * deliberately NOT printed as text: the confirmation token lives inside
+ * the button's link only, never as readable text in the email body. */
+function rowFallbackLink(): string {
+  return `<tr><td style="padding-top:28px;font-size:12px;line-height:1.8;color:#94A3B8;">لو الزر ما اشتغلش، انسخ رابط الزر (بالضغط المطوّل عليه أو بالزر الأيمن) والصقه في المتصفح.</td></tr>`;
+}
+
+/** 6-digit code in a bordered box. */
+function rowCodeBox(code: string, fontSize = 28): string {
+  return `<tr><td style="padding-top:24px;">
+<table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td style="background-color:#0B1020;border:1px solid #26314A;border-radius:12px;padding:16px 28px;font-size:${fontSize}px;font-weight:800;letter-spacing:6px;color:#25D366;" dir="ltr">${escapeHtml(code)}</td></tr></table>
+</td></tr>`;
+}
+
+/** Account line shown under the intro of link/code emails. */
+function accountLine(email: string): string {
+  return `<br>الحساب: <span dir="ltr">${escapeHtml(email)}</span>`;
+}
+
+/**
+ * Footer: safety line, divider, site line. `safetyLine` is the
+ * "if this wasn't you" wording — it must stay in every email.
+ */
+function emailFooter(safetyLine: string): string {
+  return `<tr><td style="padding-top:28px;font-size:11px;line-height:1.8;color:#64748B;">${escapeHtml(safetyLine)}</td></tr>
+<tr><td style="padding-top:28px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="height:1px;background-color:#26314A;font-size:0;line-height:0;">&nbsp;</td></tr></table></td></tr>
+<tr><td style="padding-top:20px;font-size:11px;line-height:1.8;color:#64748B;"><span dir="ltr">StickerHub — <a href="${SITE_URL}" style="color:#25D366;text-decoration:none;" dir="ltr">hub.stikora.workers.dev</a></span><br>رسالة تلقائية من StickerHub — يُرجى عدم الرد عليها.</td></tr>`;
+}
+
+/** Close the inner table, card, outer table, body and html. */
+function emailDocEnd(): string {
+  return `</table>
+</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>`;
+}
+
+/**
+ * Full email document from content rows. Every renderer goes through
+ * here so the four emails cannot drift apart again.
+ */
+function emailShell(opts: {
+  title: string;
+  preheader: string;
+  content: string;
+  safetyLine: string;
+}): string {
+  return (
+    emailDocStart(opts.title, opts.preheader) +
+    emailHeader() +
+    opts.content +
+    emailFooter(opts.safetyLine) +
+    emailDocEnd()
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Renderers
 // ---------------------------------------------------------------------------
 
@@ -129,64 +270,43 @@ interface LinkEmailOpts {
   buttonText: string;
   confirmationUrl: string;
   email: string;
-  code?: string;
 }
 
 /** Generic branded link email (recovery / magic link / invite / email change). */
 export function renderLinkEmail(opts: LinkEmailOpts): { html: string; text: string } {
-  const url = escapeHtml(opts.confirmationUrl);
-  const email = escapeHtml(opts.email);
-  const codeLine = opts.code
-    ? `<tr><td style="padding-top:20px;font-size:15px;line-height:1.9;color:#CBD5E1;">أو استخدم الرمز: <b dir="ltr" style="font-size:20px;letter-spacing:4px;color:#F8FAFC;">${escapeHtml(opts.code)}</b></td></tr>`
-    : "";
-  const html = `<!DOCTYPE html>
-<html dir="rtl" lang="ar">
-<head><meta charset="utf-8"></head>
-<body style="margin:0;padding:0;background-color:#0B1020;font-family:'Segoe UI',Tahoma,Arial,sans-serif;" dir="rtl">
-<table width="100%" cellpadding="0" cellspacing="0" style="background-color:#0B1020;padding:32px 16px;">
-<tr><td align="center">
-<table width="560" cellpadding="0" cellspacing="0" style="background-color:#151C2F;border-radius:16px;padding:40px 32px;text-align:center;">
-<tr><td style="font-size:28px;font-weight:800;color:#F8FAFC;">StickerHub</td></tr>
-<tr><td style="padding-top:8px;font-size:15px;color:#25D366;">ملصقات واتساب بروحك أنت</td></tr>
-<tr><td style="padding-top:28px;font-size:20px;font-weight:700;color:#F8FAFC;">${escapeHtml(opts.heading)}</td></tr>
-<tr><td style="padding-top:16px;font-size:15px;line-height:1.9;color:#CBD5E1;">${escapeHtml(opts.intro)}<br>الحساب: <span dir="ltr">${email}</span></td></tr>
-${codeLine}
-<tr><td style="padding-top:28px;">
-<a href="${url}" style="display:inline-block;background-color:#25D366;color:#06281A;font-size:16px;font-weight:700;text-decoration:none;padding:14px 40px;border-radius:12px;">${escapeHtml(opts.buttonText)}</a>
-</td></tr>
-<tr><td style="padding-top:28px;font-size:13px;line-height:1.8;color:#94A3B8;">لو الزر ما اشتغلش، انسخ الرابط ده والصقه في المتصفح:<br><a href="${url}" style="color:#25D366;word-break:break-all;" dir="ltr">${url}</a></td></tr>
-<tr><td style="padding-top:28px;font-size:12px;line-height:1.8;color:#64748B;">لو إنت مش اللي طلب ده، تجاهل الرسالة دي.</td></tr>
-</table>
-</td></tr>
-</table>
-</body>
-</html>`;
-  const text = `${opts.heading} — StickerHub\n${opts.intro}\n${opts.confirmationUrl}` +
-    (opts.code ? `\nالرمز: ${opts.code}` : "");
+  const html = emailShell({
+    title: `${opts.heading} — StickerHub`,
+    preheader: opts.heading,
+    content:
+      rowHeading(opts.heading) +
+      rowBody(`${escapeHtml(opts.intro)}${accountLine(opts.email)}`) +
+      rowButton(opts.confirmationUrl, opts.buttonText) +
+      rowFallbackLink(),
+    safetyLine: "إذا لم تكن أنت من طلب ذلك، تجاهل هذه الرسالة — لن يحدث أي تغيير في حسابك.",
+  });
+  const text =
+    `${opts.heading} — StickerHub\n${opts.intro}\nالحساب: ${opts.email}\n` +
+    `${opts.buttonText}: ${opts.confirmationUrl}\n` +
+    `إذا لم تكن أنت من طلب ذلك، تجاهل هذه الرسالة — لن يحدث أي تغيير في حسابك.`;
   return { html, text };
 }
 
 /** Reauthentication: 6-digit code only, no link. */
 export function renderCodeEmail(code: string, email: string): { html: string; text: string } {
-  const html = `<!DOCTYPE html>
-<html dir="rtl" lang="ar">
-<head><meta charset="utf-8"></head>
-<body style="margin:0;padding:0;background-color:#0B1020;font-family:'Segoe UI',Tahoma,Arial,sans-serif;" dir="rtl">
-<table width="100%" cellpadding="0" cellspacing="0" style="background-color:#0B1020;padding:32px 16px;">
-<tr><td align="center">
-<table width="560" cellpadding="0" cellspacing="0" style="background-color:#151C2F;border-radius:16px;padding:40px 32px;text-align:center;">
-<tr><td style="font-size:28px;font-weight:800;color:#F8FAFC;">StickerHub</td></tr>
-<tr><td style="padding-top:8px;font-size:15px;color:#25D366;">ملصقات واتساب بروحك أنت</td></tr>
-<tr><td style="padding-top:28px;font-size:20px;font-weight:700;color:#F8FAFC;">رمز التحقق</td></tr>
-<tr><td style="padding-top:16px;font-size:15px;line-height:1.9;color:#CBD5E1;">استخدم الرمز التالي لإكمال التحقق للحساب <span dir="ltr">${escapeHtml(email)}</span>:</td></tr>
-<tr><td style="padding-top:20px;font-size:32px;font-weight:800;letter-spacing:8px;color:#25D366;" dir="ltr">${escapeHtml(code)}</td></tr>
-<tr><td style="padding-top:28px;font-size:12px;line-height:1.8;color:#64748B;">لو إنت مش اللي طلب ده، تجاهل الرسالة دي.</td></tr>
-</table>
-</td></tr>
-</table>
-</body>
-</html>`;
-  return { html, text: `رمز التحقق — StickerHub\nالرمز: ${code}` };
+  const html = emailShell({
+    title: "رمز التحقق — StickerHub",
+    preheader: "رمز التحقق الخاص بك في StickerHub.",
+    content:
+      rowHeading("رمز التحقق") +
+      rowBody(`استخدم الرمز التالي لإكمال عملية التحقق لحسابك.${accountLine(email)}`) +
+      rowCodeBox(code) +
+      rowBody("لا تشارك هذا الرمز مع أحد — فريق StickerHub لن يطلبه منك أبداً."),
+    safetyLine: "إذا لم تكن أنت من طلب هذا الرمز، تجاهل هذه الرسالة.",
+  });
+  return {
+    html,
+    text: `رمز التحقق — StickerHub\nاستخدم الرمز التالي لإكمال عملية التحقق لحساب ${email}: ${code}\nلا تشارك هذا الرمز مع أحد.\nإذا لم تكن أنت من طلب هذا الرمز، تجاهل هذه الرسالة.`,
+  };
 }
 
 /** Short notification email (password changed, MFA enrolled, ...). */
@@ -195,23 +315,18 @@ export function renderNotificationEmail(
   line: string,
   email: string,
 ): { html: string; text: string } {
-  const html = `<!DOCTYPE html>
-<html dir="rtl" lang="ar">
-<head><meta charset="utf-8"></head>
-<body style="margin:0;padding:0;background-color:#0B1020;font-family:'Segoe UI',Tahoma,Arial,sans-serif;" dir="rtl">
-<table width="100%" cellpadding="0" cellspacing="0" style="background-color:#0B1020;padding:32px 16px;">
-<tr><td align="center">
-<table width="560" cellpadding="0" cellspacing="0" style="background-color:#151C2F;border-radius:16px;padding:40px 32px;text-align:center;">
-<tr><td style="font-size:28px;font-weight:800;color:#F8FAFC;">StickerHub</td></tr>
-<tr><td style="padding-top:8px;font-size:15px;color:#25D366;">ملصقات واتساب بروحك أنت</td></tr>
-<tr><td style="padding-top:28px;font-size:15px;line-height:1.9;color:#CBD5E1;">${escapeHtml(line)}<br>الحساب: <span dir="ltr">${escapeHtml(email)}</span></td></tr>
-<tr><td style="padding-top:28px;font-size:12px;line-height:1.8;color:#64748B;">لو إنت مش اللي عمل ده، راجع إعدادات الأمان في حسابك فوراً.</td></tr>
-</table>
-</td></tr>
-</table>
-</body>
-</html>`;
-  return { html, text: `${subject}\n${line}` };
+  const html = emailShell({
+    title: `${subject}`,
+    preheader: subject,
+    content:
+      rowHeading("تنبيه أمني") +
+      rowBody(`${escapeHtml(line)}${accountLine(email)}`),
+    safetyLine: "إذا لم تكن أنت من قام بذلك، راجع إعدادات الأمان في حسابك فوراً وغيّر كلمة المرور.",
+  });
+  return {
+    html,
+    text: `${subject}\n${line}\nالحساب: ${email}\nإذا لم تكن أنت من قام بذلك، راجع إعدادات الأمان في حسابك فوراً وغيّر كلمة المرور.`,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -221,35 +336,35 @@ export function renderNotificationEmail(
 const LINK_COPY: Record<string, { heading: string; intro: string; buttonText: string }> = {
   invite: {
     heading: "تمت دعوتك إلى StickerHub",
-    intro: "اتدعيت تنضم لـ StickerHub. اضغط الزر التالي لإنشاء حسابك وبدء استخدام المنصة.",
+    intro: "وصلتك دعوة للانضمام إلى StickerHub — منصّة ملصقات واتساب. اضغط الزر بالأسفل لقبول الدعوة وإنشاء حسابك، وابدأ بصنع ملصقات بتصميمك.",
     buttonText: "قبول الدعوة",
   },
   magiclink: {
     heading: "رابط تسجيل الدخول",
-    intro: "اضغط الزر التالي لتسجيل الدخول إلى StickerHub.",
+    intro: "طلبت رابطاً لتسجيل الدخول إلى حسابك في StickerHub. اضغط الزر بالأسفل للدخول مباشرة — الرابط يعمل لمرة واحدة.",
     buttonText: "تسجيل الدخول",
   },
   email: {
     heading: "رابط تسجيل الدخول",
-    intro: "اضغط الزر التالي لتسجيل الدخول إلى StickerHub.",
+    intro: "طلبت رابطاً لتسجيل الدخول إلى حسابك في StickerHub. اضغط الزر بالأسفل للدخول مباشرة — الرابط يعمل لمرة واحدة.",
     buttonText: "تسجيل الدخول",
   },
   recovery: {
     heading: "إعادة تعيين كلمة المرور",
-    intro: "طلبت إعادة تعيين كلمة المرور لحسابك في StickerHub. اضغط الزر التالي لاختيار كلمة مرور جديدة.",
+    intro: "طلبت إعادة تعيين كلمة المرور لحسابك في StickerHub. اضغط الزر بالأسفل لاختيار كلمة مرور جديدة. وإذا لم تكن أنت من طلب ذلك، تجاهل هذه الرسالة — ستبقى كلمة مرورك الحالية كما هي.",
     buttonText: "إعادة تعيين كلمة المرور",
   },
   email_change: {
     heading: "أكّد بريدك الإلكتروني الجديد",
-    intro: "طلبت تغيير البريد الإلكتروني لحسابك في StickerHub. اضغط الزر التالي لتأكيد البريد الجديد.",
+    intro: "طلبت تغيير البريد الإلكتروني المرتبط بحسابك في StickerHub إلى هذا البريد. اضغط الزر بالأسفل لتأكيد بريدك الجديد وإتمام التغيير.",
     buttonText: "تأكيد البريد الجديد",
   },
 };
 
 const NOTIFICATION_LINES: Record<string, string> = {
-  password_changed_notification: "تم تغيير كلمة المرور لحسابك في StickerHub.",
-  email_changed_notification: "تم تغيير البريد الإلكتروني لحسابك في StickerHub.",
-  phone_changed_notification: "تم تغيير رقم الهاتف لحسابك في StickerHub.",
+  password_changed_notification: "تم تغيير كلمة المرور الخاصة بحسابك في StickerHub.",
+  email_changed_notification: "تم تغيير البريد الإلكتروني المرتبط بحسابك في StickerHub.",
+  phone_changed_notification: "تم تغيير رقم الهاتف المرتبط بحسابك في StickerHub.",
   identity_linked_notification: "تم ربط حساب خارجي جديد بحسابك في StickerHub.",
   identity_unlinked_notification: "تم إلغاء ربط حساب خارجي من حسابك في StickerHub.",
   mfa_factor_enrolled_notification: "تم تفعيل التحقق بخطوتين لحسابك في StickerHub.",
@@ -276,7 +391,7 @@ export function getEmailContent(
     return {
       subject: SUBJECTS.signup,
       html,
-      text: `أكّد بريدك الإلكتروني — StickerHub\nأهلاً بك في StickerHub! سجّلت حساباً جديداً بالبريد ${email}.\nأكّد بريدك من هنا: ${confirmationUrl}`,
+      text: `أكّد بريدك الإلكتروني — StickerHub\nأهلاً بك في StickerHub! أنشأت حساباً جديداً بالبريد ${email}.\nاضغط الزر بالأسفل لتأكيد بريدك الإلكتروني وبدء صنع ملصقات واتساب بتصميمك.\nأكّد بريدك من هنا: ${confirmationUrl}\nإذا لم تكن أنت من أنشأ هذا الحساب، تجاهل هذه الرسالة.`,
     };
   }
 
@@ -290,14 +405,12 @@ export function getEmailContent(
   if (LINK_ACTIONS.has(action)) {
     const copy = LINK_COPY[action];
     if (!copy || !confirmationUrl) return null;
-    const code = action === "magiclink" || action === "email" ? data.token : undefined;
     const { html, text } = renderLinkEmail({
       heading: copy.heading,
       intro: copy.intro,
       buttonText: copy.buttonText,
       confirmationUrl,
       email,
-      code,
     });
     return { subject: SUBJECTS[action], html, text };
   }

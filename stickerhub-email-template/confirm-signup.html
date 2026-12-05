@@ -4,24 +4,41 @@ Subject: أكّد بريدك الإلكتروني — StickerHub
 <html dir="rtl" lang="ar">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="x-apple-disable-message-reformatting">
+<meta name="color-scheme" content="dark">
+<meta name="supported-color-schemes" content="dark">
 <title>أكّد بريدك الإلكتروني — StickerHub</title>
+<style>
+@media only screen and (max-width: 600px) {
+  .email-outer { padding: 20px 12px !important; }
+  .email-body { padding: 28px 20px !important; }
+  .email-heading { font-size: 18px !important; }
+  .email-button { display: block !important; width: 100% !important; box-sizing: border-box; }
+}
+</style>
 </head>
-<body style="margin:0;padding:0;background-color:#0B1020;font-family:'Segoe UI',Tahoma,Arial,sans-serif;" dir="rtl">
-<table width="100%" cellpadding="0" cellspacing="0" style="background-color:#0B1020;padding:32px 16px;">
-<tr><td align="center">
-<table width="560" cellpadding="0" cellspacing="0" style="background-color:#151C2F;border-radius:16px;padding:40px 32px;text-align:center;">
-<tr><td style="font-size:28px;font-weight:800;color:#F8FAFC;">StickerHub</td></tr>
-<tr><td style="padding-top:8px;font-size:15px;color:#25D366;">ملصقات واتساب بروحك أنت</td></tr>
-<tr><td style="padding-top:28px;font-size:20px;font-weight:700;color:#F8FAFC;">أكّد بريدك الإلكتروني</td></tr>
-<tr><td style="padding-top:16px;font-size:15px;line-height:1.9;color:#CBD5E1;">أهلاً بك في StickerHub! سجّلت حساباً جديداً بالبريد <span dir="ltr">{{ .Email }}</span>.<br>اضغط الزر التالي لتأكيد بريدك وبدء استخدام المنصة.</td></tr>
+<body style="margin:0;padding:0;background-color:#0B1020;font-family:'Segoe UI',Tahoma,Arial,sans-serif;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%;" dir="rtl">
+<div style="display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all;">أكّد بريدك الإلكتروني وابدأ بصنع ملصقات واتساب بتصميمك.</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#0B1020;">
+<tr><td align="center" class="email-outer" style="padding:32px 16px;">
+<table role="presentation" class="email-card" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;background-color:#151C2F;border-radius:20px;">
+<tr><td class="email-body" style="padding:40px 32px;text-align:center;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="text-align:center;">
+<tr><td dir="ltr" style="font-size:28px;font-weight:800;color:#F8FAFC;line-height:1.3;">Sticker<span style="background-color:#25D366;color:#FFFFFF;border-radius:8px;padding:2px 10px;display:inline-block;">Hub</span></td></tr>
+<tr><td style="padding-top:6px;font-size:14px;color:#25D366;">ملصقات واتساب بتصميمك أنت</td></tr>
+<tr><td style="padding-top:20px;"><table role="presentation" align="center" width="48" cellpadding="0" cellspacing="0" border="0"><tr><td style="background-color:#25D366;height:3px;border-radius:2px;font-size:0;line-height:0;">&nbsp;</td></tr></table></td></tr>
+<tr><td class="email-heading" style="padding-top:28px;font-size:19px;font-weight:700;color:#F8FAFC;line-height:1.5;">أكّد بريدك الإلكتروني</td></tr>
+<tr><td style="padding-top:16px;font-size:13px;line-height:1.9;color:#CBD5E1;">أهلاً بك في StickerHub! أنشأت حساباً جديداً بالبريد <span dir="ltr">{{ .Email }}</span>.<br>اضغط الزر بالأسفل لتأكيد بريدك الإلكتروني، وابدأ بصنع ملصقات واتساب بتصميمك.</td></tr>
 <tr><td style="padding-top:28px;">
-<a href="{{ .ConfirmationURL }}" style="display:inline-block;background-color:#25D366;color:#06281A;font-size:16px;font-weight:700;text-decoration:none;padding:14px 40px;border-radius:12px;">تأكيد البريد الإلكتروني</a>
+<a class="email-button" href="{{ .ConfirmationURL }}" style="display:inline-block;background-color:#25D366;color:#06281A;font-size:14px;font-weight:700;text-decoration:none;padding:10px 28px;border-radius:10px;mso-padding-alt:10px 28px;">تأكيد البريد الإلكتروني</a>
 </td></tr>
-<tr><td style="padding-top:28px;font-size:13px;line-height:1.8;color:#94A3B8;">لو الزر ما اشتغلش، انسخ الرابط ده والصقه في المتصفح:<br><a href="{{ .ConfirmationURL }}" style="color:#25D366;word-break:break-all;" dir="ltr">{{ .ConfirmationURL }}</a></td></tr>
-<tr><td style="padding-top:28px;font-size:12px;line-height:1.8;color:#64748B;">لو إنت مش اللي سجّلت الحساب ده، تجاهل الرسالة دي.</td></tr>
+<tr><td style="padding-top:28px;font-size:12px;line-height:1.8;color:#94A3B8;">لو الزر ما اشتغلش، انسخ رابط الزر (بالضغط المطوّل عليه أو بالزر الأيمن) والصقه في المتصفح.</td></tr>
+<tr><td style="padding-top:28px;font-size:11px;line-height:1.8;color:#64748B;">إذا لم تكن أنت من أنشأ هذا الحساب، تجاهل هذه الرسالة.</td></tr>
+<tr><td style="padding-top:28px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="height:1px;background-color:#26314A;font-size:0;line-height:0;">&nbsp;</td></tr></table></td></tr>
+<tr><td style="padding-top:20px;font-size:11px;line-height:1.8;color:#64748B;"><span dir="ltr">StickerHub — <a href="https://hub.stikora.workers.dev" style="color:#25D366;text-decoration:none;" dir="ltr">hub.stikora.workers.dev</a></span><br>رسالة تلقائية من StickerHub — يُرجى عدم الرد عليها.</td></tr>
 </table>
-<table width="560" cellpadding="0" cellspacing="0" style="text-align:center;padding-top:20px;">
-<tr><td style="font-size:12px;color:#64748B;">StickerHub — <a href="https://hub.stikora.workers.dev" style="color:#25D366;text-decoration:none;" dir="ltr">hub.stikora.workers.dev</a></td></tr>
+</td></tr>
 </table>
 </td></tr>
 </table>

@@ -27,8 +27,8 @@
         <item name="shapeAppearanceMediumComponent">@style/ShapeAppearance.StickerHub.Medium</item>
         <item name="shapeAppearanceLargeComponent">@style/ShapeAppearance.StickerHub.Large</item>
         <!-- Splash screen (API 31+; ignored on older versions). -->
-        <item name="android:windowSplashScreenBackground">#0B1020</item>
+        <item name="android:windowSplashScreenBackground">#23282C</item>
         <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
-        <item name="android:windowSplashScreenIconBackgroundColor">#0B1020</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">#23282C</item>
     </style>
 </resources>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SeekBar thumb (music-player reference, v1.9.0): a solid green
+     circle, like the reference's progress knob. Used by the clip
+     SeekBars in SoundMaker. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <size android:width="20dp" android:height="20dp" />
+    <solid android:color="@color/sticker_primary" />
+</shape>

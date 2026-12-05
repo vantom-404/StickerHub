@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- StickerHub site identity, dark variant — the app's home theme.
+<!-- StickerHub identity, dark variant — the app's home theme.
      Same names as values/colors.xml; the system picks this set at night.
-     Background #0B1020, surface #151C2F, primary #25D366, text #F8FAFC. -->
+     Music-player charcoal theme (v1.9.0): background #23282C,
+     surface #2E3339, primary #25D366, text #F8FAFC. -->
 <resources>
     <color name="sticker_primary">#25D366</color>
     <color name="sticker_on_primary">#0B1020</color>
@@ -18,12 +19,16 @@
          not used as a UI color — the app's accent is the green above. -->
     <color name="sticker_accent">#7C5CFC</color>
 
-    <color name="sticker_background">#0B1020</color>
-    <color name="sticker_surface">#151C2F</color>
-    <color name="sticker_surface_variant">#1E293B</color>
+    <color name="sticker_background">#23282C</color>
+    <color name="sticker_surface">#2E3339</color>
+    <color name="sticker_surface_variant">#3A4048</color>
     <color name="sticker_text">#F8FAFC</color>
-    <color name="sticker_text_secondary">#94A3B8</color>
-    <color name="sticker_stroke">#26344D</color>
+    <color name="sticker_text_secondary">#9AA3AD</color>
+    <color name="sticker_stroke">#3D444D</color>
+
+    <!-- Active-row tint (reference "now playing" / Favorites row):
+         dark green-charcoal used for the loaded pack title pill. -->
+    <color name="sticker_active_bg">#152A1F</color>
 
     <color name="sticker_error">#F87171</color>
     <color name="sticker_error_bg">#2A1518</color>

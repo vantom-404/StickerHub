@@ -164,7 +164,7 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(Intent.ACTION_VIEW, uri))
         }
         backButton.setOnClickListener { showEntryState() }
-        findViewById<Button>(R.id.sound_maker_button).setOnClickListener {
+        findViewById<com.google.android.material.card.MaterialCardView>(R.id.sound_maker_button).setOnClickListener {
             startActivity(Intent(this, SoundMakerActivity::class.java))
         }
         findViewById<com.google.android.material.card.MaterialCardView>(R.id.photo_maker_card)

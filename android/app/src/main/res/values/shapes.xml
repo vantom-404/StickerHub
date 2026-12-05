@@ -1,18 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Rounded shapes matching the site's glass-card look. Applied from the
+<!-- Large rounded shapes matching the music-player reference
+     (v1.9.0): the reference cards and pills use big radii, so the
+     theme shapes grow with them (was 10/16/24dp). Applied from the
      theme (shapeAppearance*Component) so Buttons, Cards and dialogs
      all round consistently. -->
 <resources>
     <style name="ShapeAppearance.StickerHub.Small" parent="ShapeAppearance.Material3.SmallComponent">
         <item name="cornerFamily">rounded</item>
-        <item name="cornerSize">10dp</item>
+        <item name="cornerSize">12dp</item>
     </style>
     <style name="ShapeAppearance.StickerHub.Medium" parent="ShapeAppearance.Material3.MediumComponent">
         <item name="cornerFamily">rounded</item>
-        <item name="cornerSize">16dp</item>
+        <item name="cornerSize">20dp</item>
     </style>
     <style name="ShapeAppearance.StickerHub.Large" parent="ShapeAppearance.Material3.LargeComponent">
         <item name="cornerFamily">rounded</item>
-        <item name="cornerSize">24dp</item>
+        <item name="cornerSize">28dp</item>
     </style>
 </resources>

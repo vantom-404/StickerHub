@@ -17,8 +17,8 @@ android {
         // The official WhatsApp sample targets 30, which is outdated and
         // must NOT be copied (contract doc §7).
         targetSdk = 36
-        versionCode = 9
-        versionName = "1.8.0"
+        versionCode = 10
+        versionName = "1.9.0"
 
         // ContentProvider authority, derived from the applicationId as the
         // official contract requires (must start with the package name).

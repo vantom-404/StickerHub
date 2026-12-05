@@ -7,7 +7,7 @@
      — Material3 only ships DayNight/Light — so the parent stays
      DayNight and night is forced instead.)
      Status/navigation bars are dark with light icons. Site identity:
-     navy #0B1020 + WhatsApp green #25D366. -->
+     charcoal #23282C + WhatsApp green #25D366. -->
 <resources>
     <style name="Theme.StickerHubStickers" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="colorPrimary">@color/sticker_primary</item>
@@ -31,8 +31,8 @@
         <item name="shapeAppearanceMediumComponent">@style/ShapeAppearance.StickerHub.Medium</item>
         <item name="shapeAppearanceLargeComponent">@style/ShapeAppearance.StickerHub.Large</item>
         <!-- Splash screen (API 31+; ignored on older versions). -->
-        <item name="android:windowSplashScreenBackground">#0B1020</item>
+        <item name="android:windowSplashScreenBackground">#23282C</item>
         <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
-        <item name="android:windowSplashScreenIconBackgroundColor">#0B1020</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">#23282C</item>
     </style>
 </resources>

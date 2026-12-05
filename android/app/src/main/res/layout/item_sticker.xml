@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Sticker grid tile: card surface behind, tinted tile behind the
      (transparent) sticker image so it stays visible in both themes.
-     IDs unchanged — StickerAdapter binds sticker_image / sticker_emoji. -->
+     IDs unchanged — StickerAdapter binds sticker_image / sticker_emoji.
+     v1.9.0: a small index number at the bottom-start of each tile,
+     like the reference Favorites screen's numbered rows (number
+     first, muted gray, content after). -->
 <androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
@@ -21,6 +24,17 @@
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
+
+    <TextView
+        android:id="@+id/sticker_index"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:paddingTop="2dp"
+        android:textColor="?attr/colorOnSurfaceVariant"
+        android:textSize="12sp"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/sticker_image" />
 
     <TextView
         android:id="@+id/sticker_emoji"

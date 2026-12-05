@@ -292,7 +292,7 @@ export function HomePage() {
           <p className="mt-1 text-xs leading-relaxed text-[#CBD5E1]">{t.appDownloadWhatsNew}</p>
           <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">{t.appDownloadNote}</p>
         </div>
-        <a href={COMPANION_APK_URL} download="stickerhub-v1.5.0.apk" className="btn-accent flex shrink-0 items-center justify-center gap-2 rounded-full px-6 py-3 text-sm">
+        <a href={COMPANION_APK_URL} download="stickerhub-v1.9.0.apk" className="btn-accent flex shrink-0 items-center justify-center gap-2 rounded-full px-6 py-3 text-sm">
           <Download size={16} /> {t.appDownloadButton}
         </a>
       </section>

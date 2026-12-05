@@ -73,8 +73,8 @@
             android:layout_marginTop="16dp"
             android:visibility="gone"
             app:cardBackgroundColor="?attr/colorSurface"
-            app:cardCornerRadius="16dp"
-            app:cardElevation="0dp"
+            app:cardCornerRadius="24dp"
+            app:cardElevation="4dp"
             app:strokeColor="?attr/colorOutlineVariant"
             app:strokeWidth="1dp">
 
@@ -113,8 +113,8 @@
             android:layout_marginTop="20dp"
             android:visibility="gone"
             app:cardBackgroundColor="?attr/colorSurface"
-            app:cardCornerRadius="16dp"
-            app:cardElevation="0dp"
+            app:cardCornerRadius="24dp"
+            app:cardElevation="4dp"
             app:strokeColor="?attr/colorOutlineVariant"
             app:strokeWidth="1dp">
 
@@ -145,7 +145,10 @@
                     android:id="@+id/clip_start_seek"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp" />
+                    android:layout_marginTop="4dp"
+                    android:progressBackgroundTint="@color/sticker_stroke"
+                    android:progressTint="?attr/colorPrimary"
+                    android:thumb="@drawable/bg_seek_thumb" />
 
                 <TextView
                     android:id="@+id/clip_start_value"
@@ -167,7 +170,10 @@
                     android:id="@+id/clip_duration_seek"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp" />
+                    android:layout_marginTop="4dp"
+                    android:progressBackgroundTint="@color/sticker_stroke"
+                    android:progressTint="?attr/colorPrimary"
+                    android:thumb="@drawable/bg_seek_thumb" />
 
                 <TextView
                     android:id="@+id/clip_duration_value"
@@ -189,8 +195,8 @@
             android:layout_marginTop="20dp"
             android:visibility="gone"
             app:cardBackgroundColor="?attr/colorSurface"
-            app:cardCornerRadius="16dp"
-            app:cardElevation="0dp"
+            app:cardCornerRadius="24dp"
+            app:cardElevation="4dp"
             app:strokeColor="?attr/colorOutlineVariant"
             app:strokeWidth="1dp">
 
@@ -431,8 +437,8 @@
             android:layout_marginTop="20dp"
             android:visibility="gone"
             app:cardBackgroundColor="?attr/colorSurface"
-            app:cardCornerRadius="16dp"
-            app:cardElevation="0dp"
+            app:cardCornerRadius="24dp"
+            app:cardElevation="4dp"
             app:strokeColor="?attr/colorOutlineVariant"
             app:strokeWidth="1dp">
 
@@ -543,6 +549,7 @@
 
         <Button
             android:id="@+id/export_button"
+            style="@style/Widget.StickerHub.Button.PrimaryPill"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="20dp"

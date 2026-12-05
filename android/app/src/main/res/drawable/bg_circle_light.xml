@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Light circle (music-player reference, v1.9.0): a disc in the
+     app's text white, for an icon on the filled green Photo to
+     Sticker card. Uses @color/sticker_text (#F8FAFC), not pure
+     white, so no pure-white value enters the app resources. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <solid android:color="@color/sticker_text" />
+</shape>

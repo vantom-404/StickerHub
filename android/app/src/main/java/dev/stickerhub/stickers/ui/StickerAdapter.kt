@@ -40,6 +40,7 @@ class StickerAdapter(
     class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
         val image: ImageView = view.findViewById(R.id.sticker_image)
         val emoji: TextView = view.findViewById(R.id.sticker_emoji)
+        val index: TextView = view.findViewById(R.id.sticker_index)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
@@ -50,6 +51,8 @@ class StickerAdapter(
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
         val entry = items[position]
+        // v1.9.0: numbered rows, like the reference Favorites screen.
+        holder.index.text = (position + 1).toString()
         holder.emoji.text = PackValidator.providerEmoji(entry.sticker)
             .split(",").firstOrNull() ?: ""
         val drawable = previews[position]

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- StickerHub component styles — music-player reference (v1.9.0). -->
+<resources>
+    <!-- Primary action as a pill (reference SHUFFLE button): a
+         filled green button with a fully rounded (28dp) shape.
+         Applied to the main actions only: Add to WhatsApp (home +
+         photo maker), SoundMaker export, PhotoMaker save. The
+         outlined / text buttons keep the default Material3 shape. -->
+    <style name="Widget.StickerHub.Button.PrimaryPill" parent="Widget.Material3.Button">
+        <item name="cornerRadius">28dp</item>
+        <item name="android:minHeight">56dp</item>
+    </style>
+</resources>

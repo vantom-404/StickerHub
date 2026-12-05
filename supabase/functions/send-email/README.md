@@ -113,9 +113,28 @@ characters, usually displayed in 4 groups of 4).
 
 ## Local tests run (no Deno installed here)
 
-- `node test-lib.mjs` against the real template: **24/24 passed**
-  (exact confirmation-URL format, placeholder substitution, HTML
-  escaping, subjects per action type, unknown-type skip, no-link guard).
+- `node test-lib.mjs` against the real template: **356/356 passed**
+  (24 original: exact confirmation-URL format, placeholder substitution,
+  HTML escaping, subjects per action type, unknown-type skip, no-link
+  guard; + 185 redesign checks: responsive design system — viewport,
+  fluid max-width 600px, mobile media query, no fixed 560px, RTL,
+  preheader, footer — on all 14 email types, generated-template match,
+  escaping in the new shell, text versions; + 14 token-visibility checks
+  (no token as plain text, token only inside the button href);
+  + 119 refinement checks (2026-12-04 ~20:05 EET: compact button
+  14px / 10px 28px, logo LTR Sticker-then-Hub, footer site line LTR,
+  heading h1 19px > body h2 13px, mobile heading 18px, old 22px/16px-44px
+  values gone — on all 14 email types).
+- Render check (2026-12-04, redesign + refinement): all 14 types rendered
+  (`render-all.mjs` in `workspace/deploy-fix/email-redesign/`), screenshotted
+  at 600px and 360px with headless Chrome (puppeteer-core) — **28
+  screenshots, 0 with horizontal overflow**; signup/recovery/code/
+  notification visually verified from the PNGs, including the refinement
+  (logo reads "Sticker Hub" left-to-right, compact button, smaller
+  heading/body hierarchy). Note: puppeteer `fullPage`
+  screenshots offset RTL pages, so the shots use a 1000px viewport
+  (content is <=1000px tall); layout correctness was proven via
+  getBoundingClientRect (card x=12, w=576 at 600px viewport).
 - `tsc --noEmit --strict` on `index.ts` + `lib.ts` + `template.ts`: **OK**
   (minimal Deno stub in /tmp; library types stubbed, not the libs
   themselves — see "Not verified" below).
@@ -124,6 +143,13 @@ characters, usually displayed in 4 groups of 4).
 
 ## Not verified (honest limits)
 
+- **Redesign (2026-12-04):** the redesigned templates are built and
+  verified locally (209/209 unit tests, 28 render screenshots, 0
+  overflow) but NOT yet deployed — the live function still serves the
+  old templates. Deploy needs the Dashboard paste (no Supabase CLI in
+  this VM, no access token); see `workspace/deploy-fix/email-redesign/STATUS.md`
+  for the exact steps + the authorized one-time live recovery-email test
+  to the owner's own address.
 - **No live send was performed.** No Gmail credentials exist yet, the
   function is not deployed, and the hook is not enabled. The SMTP
   handshake with Gmail, the webhook signature verification against a
